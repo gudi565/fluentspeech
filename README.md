@@ -1,8 +1,16 @@
 # 流畅对话 (FluentSpeech)
 
+> 🎙️ **v0.1.0 已发布** · [下载 Release](https://github.com/gudi565/fluentspeech/releases/latest)（macOS · Apple Silicon · 免费，未经 Apple 公证）
+>
+> **一行安装**（自动装到 `/Applications` 并剥离 Gatekeeper 隔离）：
+> ```bash
+> curl -fsSL https://raw.githubusercontent.com/gudi565/fluentspeech/main/Distribution/install.sh | bash
+> ```
+> 或 Homebrew：`brew tap gudi565/homebrew-tap && brew install --cask --no-quarantine fluentspeech`
+
 一个 macOS 实时表达训练系统：麦克风实时转写 → 本地规则引擎 + 节流 LLM 语义检查 → 三栏实时反馈 → 结束生成深度报告 → 导出 Markdown。离线可用，用户自带 API Key。
 
-> **状态：** 核心库（分析、规则、评分、报告、LLM 双适配器、SQLite 持久化、词典、音频/VAD）已实现并通过 **58 项单测**；**M1「麦克风 → Whisper → 字幕」全链已总装并端到端验证**（`AudioCapture` → `VADPartialSegmenter` → `WhisperEngine` → `AnalysisActor` → ViewModel）。**whisper.cpp 全程跑通 + Metal GPU 已启用**：`WhisperSmokeTest` 实测 Apple M1 Pro 上 **RTF≈0.07**（`ggml_metal_init: found device: Apple M1 Pro`，`using MTL0 backend`），一个 5 秒段落解码 ~0.35 秒；`language="zh"`+简体 initial_prompt 修正 `small` 默认繁体。**近乎无延迟的流式字幕已上线（§2.4）**：Whisper 流式 partial（边说边出字，首字 ~0.5–0.75 秒，greedy + 单段 + suppress_blank/nst + 去重）+ 可选 **Apple 首字接力**（`HybridCaptionEngine`：Speech 已授权且装了设备端普通话时自动启用，Apple 出即时 `.partial` ~0.3 秒、Whisper 出权威 `.final` 喂分析；未授权则退化为纯 Whisper）。核心闭环已验证：真 whisper 输出上填充词检测命中。**Apple SFSpeech 桥接已实现**（on-device zh，编译通过，运行时需真机+on-device 模型）。**A/B #1 gate 用真 whisper 跑通**。**待办**：用真机验收混合引擎（需 Speech 授权 + 设备端普通话）、补真人人声 A/B 数据集（`Evaluation/Real/RECORDING.md` 有录音清单）、用 `scripts/notarize.sh` + Dev ID 凭证出公证版分发。**发布前 UX 洞已补**：模型下载进度接入首启/横幅（`ModelStore` 全局共享，下载完成自动刷新「开始」按钮）、App 图标（`scripts/build-icon.sh` 程序化生成 icns 并打进 .app）、隐私说明页（首启 + 设置入口）。**分发工具就绪**：`scripts/build-dmg.sh`（已验证出可挂载 DMG，带 /Applications 软链）、Sparkle 自动更新接线已就位（`#if canImport(Sparkle)`，加一行 SPM 依赖即激活，见 `Distribution/SPARKLE.md`）。详见「集成点」。
+> **状态：** 核心库（分析、规则、评分、报告、LLM 双适配器、SQLite 持久化、词典、音频/VAD）已实现并通过 **59 项单测**；**M1「麦克风 → Whisper → 字幕」全链已总装并端到端验证**（`AudioCapture` → `VADPartialSegmenter` → `WhisperEngine` → `AnalysisActor` → ViewModel）。**whisper.cpp 全程跑通 + Metal GPU 已启用**：`WhisperSmokeTest` 实测 Apple M1 Pro 上 **RTF≈0.07**（`ggml_metal_init: found device: Apple M1 Pro`，`using MTL0 backend`），一个 5 秒段落解码 ~0.35 秒；`language="zh"`+简体 initial_prompt 修正 `small` 默认繁体。**近乎无延迟的流式字幕已上线（§2.4）**：Whisper 流式 partial（边说边出字，首字 ~0.5–0.75 秒，greedy + 单段 + suppress_blank/nst + 去重）+ 可选 **Apple 首字接力**（`HybridCaptionEngine`：Speech 已授权且装了设备端普通话时自动启用，Apple 出即时 `.partial` ~0.3 秒、Whisper 出权威 `.final` 喂分析；未授权则退化为纯 Whisper）。核心闭环已验证：真 whisper 输出上填充词检测命中。**Apple SFSpeech 桥接已实现**（on-device zh，编译通过，运行时需真机+on-device 模型）。**A/B #1 gate 用真 whisper 跑通**。**待办**：用真机验收混合引擎（需 Speech 授权 + 设备端普通话）、补真人人声 A/B 数据集（`Evaluation/Real/RECORDING.md` 有录音清单）、用 `scripts/notarize.sh` + Dev ID 凭证出公证版分发。**发布前 UX 洞已补**：模型下载进度接入首启/横幅（`ModelStore` 全局共享，下载完成自动刷新「开始」按钮）、App 图标（`scripts/build-icon.sh` 程序化生成 icns 并打进 .app）、隐私说明页（首启 + 设置入口）。**分发工具就绪**：`scripts/build-dmg.sh`（已验证出可挂载 DMG，带 /Applications 软链）、Sparkle 自动更新接线已就位（`#if canImport(Sparkle)`，加一行 SPM 依赖即激活，见 `Distribution/SPARKLE.md`）。详见「集成点」。
 
 ## 安装（免费·三种方式）
 
@@ -21,7 +29,7 @@
 
 ```bash
 swift build          # 编译核心库 + App + ASRABHarness + WhisperSmokeTest
-swift test           # 57 项纯逻辑单测全绿（含 AnalysisActor/VAD/WhisperEngine/A/B 评分）
+swift test           # 59 项单测全绿（含 AnalysisActor/VAD/WhisperEngine/A/B 评分）
 swift run FluentSpeechApp   # 启动 SwiftUI 外壳（Record 接通真实管线，需麦克风+模型才有字幕）
 swift run ASRABHarness score --manifest Evaluation/Sample/manifest.json \
                             --predictions Evaluation/Sample/predictions.json   # A/B gate
@@ -69,7 +77,7 @@ Sources/ASRABHarness/      A/B 评分 CLI（manifest + predictions → per-accen
 Sources/CWhisper/          旧 systemLibrary 封装（已弃用，modulemap 现嵌入 xcframework；仅留文档）
 Sources/WhisperSmokeTest/   端到端真转写 CLI（WAV → CWhisperBackend → 简体中文 + RTF）
 scripts/build-whisper-xcframework.sh   产出静态 XCFramework（GGML_METAL=OFF，需 cmake）
-Tests/FluentSpeechCoreTests/  57 项单测
+Tests/FluentSpeechCoreTests/  59 项单测
 Evaluation/                 A/B 样本数据 + README
 ```
 
