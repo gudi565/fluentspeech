@@ -1,0 +1,8 @@
+[package]
+name = "fluentspeech-core"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of FluentSpeechCore pure logic (Tauri/Windows port thesis)"
+
+[lib]
+path = "src/lib.rs"
