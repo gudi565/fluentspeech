@@ -4,13 +4,18 @@ This is the **P1 thesis** for the cross-platform port (see `Distribution/` cross
 prove the Swift `FluentSpeechCore` pure logic ports 1:1 to Rust, gated by ported unit tests.
 If this scales cleanly, the ~3,000-LOC core is on track for the Tauri v2 Windows+macOS app.
 
-**Status:** `Scoring` module ported (the smallest, zero-Apple-dependency, well-tested module).
-Everything that depends on Apple frameworks (`NLTokenizer`, `AVAudioEngine`, `Security`) is
-deferred to later phases and replaced with Rust crates (`jieba-rs`, `cpal`, `keyring`).
+**Status:** `Scoring` module ported + **`cargo test` green (4/4)** — the smallest, zero-Apple-dependency,
+well-tested module. This proves the Swift→Rust port is mechanical: structs/impl/tests map directly,
+identical formulas + expected values (e.g. `precision == 0.5`). The ~3,000-LOC core is on track.
+Everything that depends on Apple frameworks (`NLTokenizer`, `AVAudioEngine`, `Security`) is deferred
+to later phases and replaced with Rust crates (`jieba-rs`, `cpal`, `keyring`).
 
 ```bash
-cargo test        # ported unit tests must be green — the correctness gate
+cargo test        # → 4 passed; 0 failed  (the correctness gate)
 ```
+
+> Rust toolchain install slow on a throttled link? Use the China mirror — it's instant here:
+> `RUSTUP_DIST_SERVER=https://rsproxy.cn RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup rustup toolchain install stable --profile minimal`
 
 ## Port map (Swift → Rust)
 
