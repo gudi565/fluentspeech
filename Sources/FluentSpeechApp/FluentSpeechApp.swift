@@ -105,11 +105,13 @@ struct ContentView: View {
         }
         .navigationTitle(session.title)
         .toolbar { ToolbarItem(placement: .navigation) { enginePicker } }
-        .sheet(isPresented: Binding(get: { session.reportMarkdown != nil },
-                                    set: { if !$0 { session.reportMarkdown = nil } })) {
-            ReportSheet(markdown: session.reportMarkdown ?? "",
-                        onExport: { session.exportReport() },
-                        onClose: { session.reportMarkdown = nil })
+        .sheet(isPresented: Binding(get: { session.report != nil },
+                                    set: { if !$0 { session.report = nil } })) {
+            if let r = session.report {
+                ReportSheet(report: r,
+                            onExport: { session.exportReport() },
+                            onClose: { session.report = nil })
+            }
         }
         .onAppear { session.db = database.db }
     }
@@ -301,7 +303,7 @@ struct StatTile: View {
 }
 
 struct ReportSheet: View {
-    let markdown: String
+    let report: Report
     let onExport: () -> Void
     let onClose: () -> Void
     var body: some View {
@@ -314,14 +316,12 @@ struct ReportSheet: View {
             }.padding(12)
             Divider()
             ScrollView {
-                Text(markdown)
-                    .font(.system(.body, design: .monospaced))
+                ReportView(report: report)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding()
-                    .textSelection(.enabled)
             }
         }
-        .frame(minWidth: 680, minHeight: 540)
+        .frame(minWidth: 760, minHeight: 600)
     }
 }
 
@@ -342,7 +342,8 @@ final class SessionViewModel: ObservableObject {
     @Published var currentPartial: String?
     @Published var droppedNotices = 0
     @Published var lastError: String?
-    @Published var reportMarkdown: String?       // set after generateReport(); shown in a sheet
+    @Published var reportMarkdown: String?       // raw markdown, used by exportReport()
+    @Published var report: Report?               // structured report, rendered via ReportView
     @Published var reportError: String?
     @Published var generatingReport = false       // true while the LLM report call is in flight
 
@@ -380,7 +381,7 @@ final class SessionViewModel: ObservableObject {
         self.currentSessionId = sid
         lastError = nil
         allFillerHits = []; allReplacements = []; repetitionCount = 0
-        reportMarkdown = nil; reportError = nil
+        reportMarkdown = nil; report = nil; reportError = nil
 
         updateTask?.cancel()
         updateTask = Task { [weak self] in
@@ -504,6 +505,7 @@ final class SessionViewModel: ObservableObject {
         guard let llm else {
             let report = ReportGenerator.makeOffline(inputs: inputs, now: now, engineId: "whisper")
             reportMarkdown = MarkdownExporter.render(report: report, transcript: transcript, title: reportTitle)
+            self.report = report
             if let sid, let db { Task { try? await db.saveReport(sid, report: report) } }
             return
         }
@@ -522,6 +524,7 @@ final class SessionViewModel: ObservableObject {
                 self.reportError = "LLM 报告失败（\(error.localizedDescription)），已退回离线报告。"
             }
             self.reportMarkdown = MarkdownExporter.render(report: report, transcript: transcript, title: reportTitle)
+            self.report = report
             if let sid, let db { try? await db.saveReport(sid, report: report) }
             self.generatingReport = false
         }
