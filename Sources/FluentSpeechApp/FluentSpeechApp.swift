@@ -92,7 +92,7 @@ struct ContentView: View {
             toolbar
             Divider()
             HStack(spacing: 0) {
-                CaptionPane(segments: session.segments)
+                CaptionPane(segments: session.segments, segmentTokens: session.segmentTokens)
                     .frame(maxWidth: .infinity)
                 Divider()
                 AnalysisPane(fillerCount: session.fillerCount, perMin: session.fillerPerMin, duration: session.durationText)
@@ -213,6 +213,9 @@ struct ContentView: View {
 
 struct CaptionPane: View {
     let segments: [TranscriptSegment]
+    /// Per-segment-id analyzed tokens (filler/particle/vague/…), kept by SessionViewModel from each
+    /// `.committed` update. Segments without an entry (e.g. legacy/DB-loaded) render as plain text.
+    var segmentTokens: [UUID: [AnalyzedToken]] = [:]
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
@@ -221,8 +224,7 @@ struct CaptionPane: View {
                     Spacer()
                 } else {
                     ForEach(segments) { seg in
-                        Text(seg.effectiveText).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        CaptionSegmentView(text: seg.effectiveText, tokens: segmentTokens[seg.id] ?? [])
                     }
                 }
             }.padding()
@@ -340,6 +342,9 @@ final class SessionViewModel: ObservableObject {
     @Published var fillerCount = 0
     @Published var liveTriggers: [RuleTrigger] = []
     @Published var currentPartial: String?
+    /// Per-segment analyzed tokens that drive caption coloring (filler red, particle gray, vague
+    /// underlined). Keyed by segment id so a `ForEach(segments)` can look up each segment's tokens.
+    @Published var segmentTokens: [UUID: [AnalyzedToken]] = [:]
     @Published var droppedNotices = 0
     @Published var lastError: String?
     @Published var reportMarkdown: String?       // raw markdown, used by exportReport()
@@ -381,6 +386,7 @@ final class SessionViewModel: ObservableObject {
         self.currentSessionId = sid
         lastError = nil
         allFillerHits = []; allReplacements = []; repetitionCount = 0
+        segmentTokens = [:]
         reportMarkdown = nil; report = nil; reportError = nil
 
         updateTask?.cancel()
@@ -469,6 +475,7 @@ final class SessionViewModel: ObservableObject {
         case .committed(let c):
             Diag.log("[ui] apply .committed '\(c.segment.text)' fillers=\(c.fillerHits.count)")
             segments.append(c.segment)
+            segmentTokens[c.segment.id] = c.analyzedTokens
             fillerCount += c.fillerHits.count
             allFillerHits.append(contentsOf: c.fillerHits)
             allReplacements.append(contentsOf: c.replacements)

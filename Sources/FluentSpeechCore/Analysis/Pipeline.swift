@@ -200,8 +200,24 @@ public actor AnalysisActor {
             }
         }
 
+        // Fold vague-word matches into the analyzed-token stream so the caption renderer can underline
+        // them (§10). The filler and vague mergers both run over the SAME atomized text, so a vague
+        // match's startOffset lines up with a token's startOffset exactly. We upgrade any `.word`
+        // token at a vague offset to `.vague` (carrying suggestions). The `.word` guard means a
+        // filler/particle token wins if offsets ever collide — filler is the more actionable signal.
+        var analyzedTokens = result.analyzedTokens
+        if !result.vagueMatches.isEmpty {
+            let vagueByStart = Dictionary(uniqueKeysWithValues: result.vagueMatches.map { ($0.startOffset, $0) })
+            for i in analyzedTokens.indices {
+                if analyzedTokens[i].kind == .word, let vm = vagueByStart[analyzedTokens[i].startOffset] {
+                    analyzedTokens[i].kind = .vague
+                    analyzedTokens[i].vagueSuggestions = vm.suggestions
+                }
+            }
+        }
+
         return Commit(
-            segment: seg, analyzedTokens: result.analyzedTokens,
+            segment: seg, analyzedTokens: analyzedTokens,
             fillerHits: result.fillerHits, replacements: result.replacements,
             localTriggers: result.triggers
         )
