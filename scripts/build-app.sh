@@ -13,9 +13,20 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 CONFIG="${1:-debug}"
 
-echo "==> swift build -c $CONFIG"
-swift build -c "$CONFIG"
-BIN_PATH="$(swift build -c "$CONFIG" --show-bin-path)/FluentSpeechApp"
+# Intel 支持：whisper XCFramework 有 x86_64 切片时 → 构建 universal 二进制（一个 DMG 同时支持 Apple Silicon + Intel）。
+# 产出 universal XCFramework 的方法（需 cmake）：
+#   WHISPER_BUILD_INTEL=1 scripts/build-whisper-xcframework.sh
+LIB="$ROOT/Vendor/whisper.xcframework/macos-arm64/libwhisper.a"
+ARCH_FLAGS=()
+if [[ -f "$LIB" ]] && lipo -info "$LIB" 2>/dev/null | grep -q "x86_64"; then
+  ARCH_FLAGS=(--arch arm64 --arch x86_64)
+  echo "==> swift build -c $CONFIG (universal: arm64 + x86_64)"
+else
+  ARCH_FLAGS=()
+  echo "==> swift build -c $CONFIG (arm64 only — 跑 WHISPER_BUILD_INTEL=1 scripts/build-whisper-xcframework.sh 可加 Intel)"
+fi
+swift build -c "$CONFIG" "${ARCH_FLAGS[@]}"
+BIN_PATH="$(swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" --show-bin-path)/FluentSpeechApp"
 APP="$ROOT/build/FluentSpeech.app"
 
 echo "==> 组装 .app 包"

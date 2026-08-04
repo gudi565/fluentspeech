@@ -35,12 +35,33 @@ if [[ -z "$dmg_url" ]]; then
 fi
 echo "  → $dmg_url"
 
-# ── 2. 下载 ─────────────────────────────────────────────
+# ── 2. 下载（直连失败/慢 → 自动转国内镜像）──────────────
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 dmg="$tmp/FluentSpeech.dmg"
+
+# GitHub 直连在国内常被限速。这几个公共代理可加速 GitHub 下载（Aug 2026 常用；任一可达即可）。
+# 直连优先，失败再依次试镜像。无需用户配置。
+GH_PROXIES=("https://mirror.ghproxy.com/" "https://ghproxy.net/" "https://gh-proxy.com/")
+
+fetch() {   # fetch <full-github-url> <out-file>   返回 0 = 成功
+  local url="$1" out="$2"
+  for prefix in "" "${GH_PROXIES[@]}"; do
+    local u="${prefix}${url}"
+    if [[ -z "$prefix" ]]; then echo "  · 直连 GitHub"; else echo "  · 镜像 ${prefix}"; fi
+    if curl -fSL --connect-timeout 12 --max-time 300 "$u" -o "$out" 2>/dev/null && [[ -s "$out" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 echo "==> 下载 DMG"
-curl -fSL "$dmg_url" -o "$dmg"
+if ! fetch "$dmg_url" "$dmg"; then
+  echo "✗ 所有下载源失败（直连 + 3 个国内镜像）。可手动从 Release 页下载后拖进 /Applications。" >&2
+  exit 1
+fi
+ls -lh "$dmg" | awk '{print "  下载完成:", $5}'
 
 # ── 3. 挂载、定位 .app ───────────────────────────────────
 mount="/tmp/fs_install_$$"
