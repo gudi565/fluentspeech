@@ -1,0 +1,22 @@
+{
+  "clips": [
+    { "id": "c01", "file": "c01.wav", "accent": "standard",
+      "reference": "然后我们要做的就是其实把节奏加快。",
+      "referenceFillers": ["然后", "其实"] },
+    { "id": "c02", "file": "c02.wav", "accent": "standard",
+      "reference": "打电话的时候对话很多，对于这件事我没有意见。",
+      "referenceFillers": [] },
+    { "id": "c03", "file": "c03.wav", "accent": "southern",
+      "reference": "那个我觉得基本上可以了，对吧？",
+      "referenceFillers": ["那个", "基本上", "对吧"] },
+    { "id": "c04", "file": "c04.wav", "accent": "code-switch",
+      "reference": "so basically 这个 project deadline 很紧，然后我们要加快。",
+      "referenceFillers": ["so", "basically", "然后"] },
+    { "id": "c05", "file": "c05.wav", "accent": "southern",
+      "reference": "就是就是说要先做好规划。",
+      "referenceFillers": ["就是", "就是"] },
+    { "id": "c06", "file": "c06.wav", "accent": "taiwanese",
+      "reference": "然后呢我觉得这个蛮厉害的。",
+      "referenceFillers": ["然后呢"] }
+  ]
+}

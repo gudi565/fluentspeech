@@ -1,0 +1,42 @@
+[
+  {
+    "transcript" : "今天天气很好,我们去公园散步吧。",
+    "vadFalseNegativeSegments" : 0,
+    "clipId" : "s1"
+  },
+  {
+    "transcript" : "那个,我觉得,就是这个方案,其实还可以再优化,然后我们再决定。",
+    "vadFalseNegativeSegments" : 0,
+    "clipId" : "s2"
+  },
+  {
+    "transcript" : "大家好,欢迎参加今天的会议,请各位准时到场。",
+    "vadFalseNegativeSegments" : 0,
+    "clipId" : "s3"
+  },
+  {
+    "transcript" : "我觉得这件事挺不错的,我们可以试试看。",
+    "vadFalseNegativeSegments" : 0,
+    "clipId" : "t1"
+  },
+  {
+    "transcript" : "那个,我想请问一下,就是这个问题怎么解决?",
+    "vadFalseNegativeSegments" : 0,
+    "clipId" : "t2"
+  },
+  {
+    "transcript" : "我们用 Python 写了一个API,把数据传到Server。",
+    "vadFalseNegativeSegments" : 0,
+    "clipId" : "c1"
+  },
+  {
+    "transcript" : "那个,就是记得带Laptop来开会。",
+    "vadFalseNegativeSegments" : 0,
+    "clipId" : "c2"
+  },
+  {
+    "transcript" : "OK 那个我觉得,这个Deadline有点紧,就是能不能延期。",
+    "vadFalseNegativeSegments" : 0,
+    "clipId" : "c3"
+  }
+]

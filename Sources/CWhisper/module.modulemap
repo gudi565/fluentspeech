@@ -1,0 +1,6 @@
+module CWhisper {
+    umbrella header "whisper.h"
+    link "whisper"
+    link "ggml"
+    export *
+}

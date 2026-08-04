@@ -1,0 +1,26 @@
+<?xml version="1.0" standalone="yes"?>
+<!-- Sparkle appcast — host this at the SUFeedURL. Each <item> is one release.
+     Generate the EdDSA signature + length with Sparkle's `sign_update` tool (see SPARKLE.md).
+     sparkle:edSignature = EdDSA signature of the update archive; length = byte size of the archive. -->
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>流畅对话</title>
+    <item>
+      <title>版本 0.1.0</title>
+      <pubDate>Wed, 06 Aug 2026 12:00:00 +0800</pubDate>
+      <sparkle:version>1</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        首个可分发版本。
+      ]]></description>
+      <!-- 替换为你的 DMG/zip 公网 URL、签名与字节数：
+      <enclosure
+        url="https://YOUR_DOMAIN/fluentspeech/FluentSpeech-0.1.0.dmg"
+        sparkle:edSignature="PASTE_SIGN_UPDATE_OUTPUT_HERE"
+        length="0"
+        type="application/octet-stream" />
+      -->
+    </item>
+  </channel>
+</rss>

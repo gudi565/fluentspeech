@@ -1,0 +1,29 @@
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Xcode
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+xcuserdata/
+
+# Vendored binaries — all regenerable:
+#   Vendor/whisper.xcframework   ← scripts/build-whisper-xcframework.sh
+#   Vendor/whisper.cpp           ← git clone (by the build script)
+#   vendor/.tools/ (cmake)       ← downloaded by the build script
+Vendor/
+vendor/
+
+# Build outputs (DMG/.app — regenerable via build-app.sh / build-dmg.sh)
+build/
+*.dmg
+
+# Icon intermediates (regenerable via build-icon.sh; keep AppIcon.icns)
+Distribution/AppIcon.iconset/
+Distribution/icon-master.png
+
+# macOS
+.DS_Store
+*.swp

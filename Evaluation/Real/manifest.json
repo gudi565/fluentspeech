@@ -1,0 +1,76 @@
+{
+  "clips" : [
+    {
+      "file" : "s1.wav",
+      "id" : "s1",
+      "referenceFillers" : [
+
+      ],
+      "accent" : "standard",
+      "reference" : "今天天气很好，我们去公园散步吧。"
+    },
+    {
+      "file" : "s2.wav",
+      "id" : "s2",
+      "referenceFillers" : [
+
+      ],
+      "accent" : "standard",
+      "reference" : "那个，我觉得，就是这个方案，其实还可以再优化，然后我们再决定。"
+    },
+    {
+      "file" : "s3.wav",
+      "id" : "s3",
+      "referenceFillers" : [
+
+      ],
+      "accent" : "standard",
+      "reference" : "大家好，欢迎参加今天的会议，请各位准时到场。"
+    },
+    {
+      "file" : "t1.wav",
+      "id" : "t1",
+      "referenceFillers" : [
+
+      ],
+      "accent" : "taiwanese",
+      "reference" : "我觉得这件事挺不错的，我们可以试试看。"
+    },
+    {
+      "file" : "t2.wav",
+      "id" : "t2",
+      "referenceFillers" : [
+
+      ],
+      "accent" : "taiwanese",
+      "reference" : "那个，我想请问一下，就是这个问题怎么解决。"
+    },
+    {
+      "file" : "c1.wav",
+      "id" : "c1",
+      "referenceFillers" : [
+
+      ],
+      "accent" : "code-switch",
+      "reference" : "我们用 Python 写了一个 API，把数据传到 server。"
+    },
+    {
+      "file" : "c2.wav",
+      "id" : "c2",
+      "referenceFillers" : [
+
+      ],
+      "accent" : "code-switch",
+      "reference" : "那个，就是记得带 laptop 来开会。"
+    },
+    {
+      "file" : "c3.wav",
+      "id" : "c3",
+      "referenceFillers" : [
+
+      ],
+      "accent" : "code-switch",
+      "reference" : "OK 那个我觉得，这个 deadline 有点紧，就是能不能延期。"
+    }
+  ]
+}

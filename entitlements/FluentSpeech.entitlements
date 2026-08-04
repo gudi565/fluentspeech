@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Hardened Runtime entitlements (ARCHITECTURE.md §11.2). Unsandboxed app — keeps MAS option open. -->
+
+    <!-- whisper.cpp GGML inference may need JIT/W^X; required. -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+
+    <!-- Microphone capture under Hardened Runtime. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+
+    <!-- whisper.cpp is a STATICALLY-linked XCFramework (no unsigned dylibs), so library validation
+         stays ON — disable-library-validation is intentionally absent. -->
+</dict>
+</plist>
