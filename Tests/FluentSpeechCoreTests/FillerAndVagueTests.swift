@@ -66,4 +66,14 @@ final class FillerAndVagueTests: XCTestCase {
         let r = matcher.match(segment: segment("然后就是我们要做的事情。"))
         XCTAssertTrue(r.hits.contains { $0.word == "然后就是" }, "expected adjacency merge; got \(r.hits.map { $0.word })")
     }
+
+    func testExpandedDiscourseFillersDetected() {
+        let matcher = FillerMatcher()
+        let r = matcher.match(segment: segment("也就是说，等于是那个啥，怎么说呢。"))
+        let words = Set(r.hits.map { $0.word })
+        XCTAssertTrue(words.contains("也就是说"), "got \(words)")
+        XCTAssertTrue(words.contains("等于是") || words.contains("等于说"), "got \(words)")
+        XCTAssertTrue(words.contains("那个啥"), "got \(words)")
+        XCTAssertTrue(words.contains("怎么说呢"), "got \(words)")
+    }
 }

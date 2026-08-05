@@ -19,8 +19,10 @@ public struct FillerSet: Sendable {
             // Mandarin discourse fillers
             "然后", "就是", "那个", "这个", "对吧", "其实", "基本上", "反正",
             "就是说", "然后呢", "你怎么说呢", "所以说", "那什么",
+            "也就是说", "等于说", "等于是", "那个啥", "怎么说呢", "这么说吧",
             // code-switching English fillers (NLTokenizer splits these as Latin tokens)
             "so", "like", "you know", "okay", "right", "basically", "actually", "i mean",
+            "you see", "kind of", "sort of", "or something",
         ],
         particles: ["啊", "嘛", "呢", "吧", "呃", "嗯"]
     )

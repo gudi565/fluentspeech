@@ -53,6 +53,12 @@ impl FillerSet {
             "你怎么说呢",
             "所以说",
             "那什么",
+            "也就是说",
+            "等于说",
+            "等于是",
+            "那个啥",
+            "怎么说呢",
+            "这么说吧",
             // code-switching English fillers (NLTokenizer splits these as Latin tokens)
             "so",
             "like",
@@ -62,6 +68,10 @@ impl FillerSet {
             "basically",
             "actually",
             "i mean",
+            "you see",
+            "kind of",
+            "sort of",
+            "or something",
         ];
         let particles = ["啊", "嘛", "呢", "吧", "呃", "嗯"];
         Self {
@@ -438,5 +448,21 @@ mod tests {
             .tokens
             .iter()
             .any(|t| t.text == "啊" && t.kind == TokenKind::Particle));
+    }
+
+    #[test]
+    fn expanded_discourse_fillers_detected() {
+        // The expanded multi-char discourse fillers must be caught; precision guard still holds.
+        let m = FillerMatcher::default();
+        let r = m.match_segment(&seg("也就是说，等于是那个啥，怎么说呢。"), &HashMap::new());
+        let words = words_of(&r.hits);
+        assert!(words.contains("也就是说"), "got {:?}", words);
+        assert!(
+            words.contains("等于是") || words.contains("等于说"),
+            "got {:?}",
+            words
+        );
+        assert!(words.contains("那个啥"), "got {:?}", words);
+        assert!(words.contains("怎么说呢"), "got {:?}", words);
     }
 }
