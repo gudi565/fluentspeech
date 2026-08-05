@@ -6,3 +6,18 @@ description = "Rust port of FluentSpeechCore pure logic (Tauri/Windows port thes
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+# P1 production tokenizer (CJK word segmentation; the NLTokenizer(.word) substitute).
+jieba-rs = "0.7"
+# Real JSON: Value-based body building + Deserialize for LLM response parsing.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# Real async HTTP transport for the 3-tier structured-output caller.
+# Pinned to 0.11: its `rustls-tls` feature is backed by `ring` (builds with the
+# system `cc`/clang — no cmake). reqwest 0.12's `rustls-tls` pulls `aws-lc-rs`
+# which requires cmake, absent on this build machine.
+reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# Real SQLite: `bundled` compiles libsqlite3-sys via cc/clang (no cmake).
+rusqlite = { version = "0.32", features = ["bundled"] }

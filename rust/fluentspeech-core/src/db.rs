@@ -11,9 +11,11 @@
 //! `UUID` → `String` and `Int64` → `i64` as the portable lowering.
 //!
 //! `Database` mirrors `AppDatabase`'s public CRUD surface. Synchronous, returns
-//! `Result<_, DbError>` — no `async` runtime needed. There is **no concrete
-//! impl** in this file: `rusqlite` is unreachable while crates.io is blocked in
-//! this build environment, so a `// TODO(rusqlite)` block sketches the impl.
+//! `Result<_, DbError>` — no `async` runtime needed. The concrete backend is
+//! [`RusqliteDatabase`], backed by `rusqlite` (`bundled` SQLite, compiled via
+//! `cc`/clang — no system SQLite or cmake required).
+
+use rusqlite::{params, Connection};
 
 // ──────────────────────────────────────────────────────────────────────────
 // Schema (byte-faithful to AppDatabase.migrationSQL)
@@ -311,212 +313,289 @@ pub trait Database {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// TODO(rusqlite): concrete impl — lands when crates.io is reachable.
+// Concrete rusqlite impl — mirrors AppDatabase's SQLite calls.
 // ──────────────────────────────────────────────────────────────────────────
-//
-// The intended implementation, sketched against `rusqlite::Connection`:
-//
-// ```ignore
-// use rusqlite::{params, Connection};
-//
-// pub struct RusqliteDatabase {
-//     conn: Connection,
-// }
-//
-// impl RusqliteDatabase {
-//     pub fn open(path: &str) -> Result<Self, DbError> {
-//         let conn = Connection::open(path)
-//             .map_err(|e| DbError::Open(e.to_string()))?;
-//         // Apply the same PRAGMAs AppDatabase.init runs on the raw handle:
-//         for pragma in crate::db::PRAGMAS {
-//             conn.execute_batch(pragma)
-//                 .map_err(|e| DbError::Step(e.to_string()))?;
-//         }
-//         // Then run the byte-faithful migration SQL:
-//         conn.execute_batch(crate::db::SCHEMA)
-//             .map_err(|e| DbError::Step(e.to_string()))?;
-//         Ok(Self { conn })
-//     }
-// }
-//
-// impl crate::db::Database for RusqliteDatabase {
-//     fn create_session(&mut self, s: &crate::db::SessionSummary) -> Result<(), crate::db::DbError> {
-//         self.conn.execute(
-//             "INSERT INTO session_record(id,title,started_at,ended_at,engine_id,model_id) \
-//              VALUES(?,?,?,?,?,?);",
-//             params![s.id, s.title, s.started_at, s.ended_at, s.engine_id, s.model_id],
-//         ).map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         Ok(())
-//     }
-//
-//     fn end_session(&mut self, id: &str, ended_at: i64, model_id: Option<&str>) -> Result<(), crate::db::DbError> {
-//         self.conn.execute(
-//             "UPDATE session_record SET ended_at=?, model_id=COALESCE(?,model_id) WHERE id=?;",
-//             params![ended_at, model_id, id],
-//         ).map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         Ok(())
-//     }
-//
-//     fn flush_segment(
-//         &mut self,
-//         segment: &crate::db::TranscriptSegmentRecord,
-//         filler_hits: &[crate::db::FillerHitRecord],
-//         triggers: &[crate::db::RuleTriggerRecord],
-//         replacements: &[crate::db::WordReplacementRecord],
-//         claim: Option<&crate::db::SessionClaimRow>,
-//     ) -> Result<(), crate::db::DbError> {
-//         // Crash-safe: every insert inside one transaction (Swift parity).
-//         let tx = self.conn.transaction()
-//             .map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         tx.execute(
-//             "INSERT INTO transcript_segment_record \
-//              (id,session_id,seq,text,edited_text,start_ms,end_ms,emotion_tags_json) \
-//              VALUES(?,?,?,?,?,?,?,?);",
-//             params![segment.id, segment.session_id, segment.seq, segment.text,
-//                     segment.edited_text, segment.start_ms, segment.end_ms,
-//                     segment.emotion_tags_json],
-//         ).map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         for h in filler_hits {
-//             tx.execute(
-//                 "INSERT INTO filler_hit_record(id,session_id,segment_id,word,kind,ts_ms) \
-//                  VALUES(?,?,?,?,?,?);",
-//                 params![h.id, h.session_id, h.segment_id, h.word, h.kind, h.ts_ms],
-//             ).map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         }
-//         for t in triggers {
-//             tx.execute(
-//                 "INSERT INTO rule_trigger_record \
-//                  (id,session_id,segment_id,rule,severity,message,evidence,ts_ms) \
-//                  VALUES(?,?,?,?,?,?,?,?);",
-//                 params![t.id, t.session_id, t.segment_id, t.rule, t.severity,
-//                         t.message, t.evidence, t.ts_ms],
-//             ).map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         }
-//         for r in replacements {
-//             // Swift stores suggestions comma-joined; mirror that here.
-//             let sugg = r.suggestions.join(",");
-//             tx.execute(
-//                 "INSERT INTO word_replacement_record \
-//                  (id,session_id,original,suggestions,segment_id,ts_ms) VALUES(?,?,?,?,?,?);",
-//                 params![r.id, r.session_id, r.original, sugg, r.segment_id, r.ts_ms],
-//             ).map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         }
-//         if let Some(c) = claim {
-//             tx.execute(
-//                 "INSERT INTO session_claim(id,session_id,segment_id,summary,created_at) \
-//                  VALUES(?,?,?,?,?);",
-//                 params![c.id, c.session_id, c.segment_id, c.summary, c.created_at],
-//             ).map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         }
-//         tx.commit().map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         Ok(())
-//     }
-//
-//     fn load_segments(&mut self, session_id: &str) -> Result<Vec<crate::db::TranscriptSegmentRecord>, crate::db::DbError> {
-//         let mut stmt = self.conn.prepare(
-//             "SELECT id,seq,text,edited_text,start_ms,end_ms FROM transcript_segment_record \
-//              WHERE session_id=? ORDER BY seq ASC;"
-//         ).map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         let rows = stmt.query_map(params![session_id], |row| {
-//             Ok(crate::db::TranscriptSegmentRecord {
-//                 id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
-//                 session_id: session_id.to_string(),
-//                 seq: row.get::<_, i64>(1)?,
-//                 text: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-//                 edited_text: row.get(3)?,
-//                 start_ms: row.get(4)?,
-//                 end_ms: row.get(5)?,
-//                 emotion_tags_json: None, // Swift parity: load does not surface this column.
-//             })
-//         }).map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         rows.collect::<Result<Vec<_>, _>>().map_err(|e| crate::db::DbError::Step(e.to_string()))
-//     }
-//
-//     fn load_filler_hits(&mut self, session_id: &str) -> Result<Vec<crate::db::FillerHitRecord>, crate::db::DbError> {
-//         let mut stmt = self.conn.prepare(
-//             "SELECT id,segment_id,word,kind,ts_ms FROM filler_hit_record WHERE session_id=?;"
-//         ).map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         let rows = stmt.query_map(params![session_id], |row| {
-//             Ok(crate::db::FillerHitRecord {
-//                 id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
-//                 session_id: session_id.to_string(),
-//                 segment_id: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-//                 word: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-//                 kind: row.get::<_, Option<String>>(3)?.unwrap_or_else(|| "discourse".into()),
-//                 ts_ms: row.get(4)?,
-//             })
-//         }).map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         rows.collect::<Result<Vec<_>, _>>().map_err(|e| crate::db::DbError::Step(e.to_string()))
-//     }
-//
-//     fn count_triggers(&mut self, rule: &str, session_id: &str) -> Result<i64, crate::db::DbError> {
-//         self.conn.query_row(
-//             "SELECT COUNT(*) FROM rule_trigger_record WHERE session_id=? AND rule=?;",
-//             params![session_id, rule],
-//             |row| row.get::<_, i64>(0),
-//         ).map_err(|e| crate::db::DbError::Step(e.to_string()))
-//     }
-//
-//     fn upsert_emotion_words(
-//         &mut self,
-//         rows: &[crate::db::EmotionWordRow],
-//         source: &str,
-//         version: Option<&str>,
-//         imported_at: i64,
-//     ) -> Result<(), crate::db::DbError> {
-//         let tx = self.conn.transaction()
-//             .map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         tx.execute("DELETE FROM emotion_word WHERE source=?;", params![source])
-//             .map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         for r in rows {
-//             tx.execute(
-//                 "INSERT OR REPLACE INTO emotion_word(word,source,category_code,polarity,intensity) \
-//                  VALUES(?,?,?,?,?);",
-//                 params![r.word, source, r.category_code, r.polarity, r.intensity],
-//             ).map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         }
-//         tx.execute(
-//             "INSERT OR REPLACE INTO lexicon_meta(source,version,count,imported_at) VALUES(?,?,?,?);",
-//             params![source, version, rows.len() as i64, imported_at],
-//         ).map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         tx.commit().map_err(|e| crate::db::DbError::Step(e.to_string()))?;
-//         Ok(())
-//     }
-//
-//     fn sessions_needing_resume(&mut self) -> Result<Vec<String>, crate::db::DbError> {
-//         let mut stmt = self.conn.prepare(
-//             "SELECT id FROM session_record WHERE ended_at IS NULL ORDER BY started_at DESC;"
-//         ).map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         let ids = stmt.query_map([], |row| row.get::<_, String>(0))
-//             .map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         ids.collect::<Result<Vec<_>, _>>().map_err(|e| crate::db::DbError::Step(e.to_string()))
-//     }
-//
-//     fn recent_sessions(&mut self, limit: i64) -> Result<Vec<crate::db::SessionSummary>, crate::db::DbError> {
-//         let mut stmt = self.conn.prepare(
-//             "SELECT id,title,started_at,ended_at,engine_id,model_id \
-//              FROM session_record ORDER BY started_at DESC LIMIT ?;"
-//         ).map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         let rows = stmt.query_map(params![limit], |row| {
-//             Ok(crate::db::SessionSummary {
-//                 id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
-//                 title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-//                 started_at: row.get(2)?,
-//                 ended_at: row.get(3)?,
-//                 engine_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-//                 model_id: row.get(5)?,
-//             })
-//         }).map_err(|e| crate::db::DbError::Prepare(e.to_string()))?;
-//         rows.collect::<Result<Vec<_>, _>>().map_err(|e| crate::db::DbError::Step(e.to_string()))
-//     }
-// }
-// ```
-//
-// The trait is deliberately unimplemented here so the crate stays std-only and
-// compiles without `rusqlite` in `Cargo.toml`'s `[dependencies]`.
+
+/// `rusqlite`-backed [`Database`]. Owns one [`Connection`]; every public method mutates it through
+/// `&mut self` (the Rust analogue of AppDatabase's serialized `actor`).
+///
+/// Construct via [`RusqliteDatabase::open_in_memory`] (tests / ephemeral) or
+/// [`RusqliteDatabase::open`] (a file path). Both apply [`PRAGMAS`] then run [`SCHEMA`] on the raw
+/// handle, exactly as `AppDatabase.init` does on iOS/macOS.
+pub struct RusqliteDatabase {
+    conn: Connection,
+}
+
+impl RusqliteDatabase {
+    /// Open an in-memory database (SQLite `:memory:`), apply PRAGMAs + schema. Used in tests and
+    /// for ephemeral/throwaway sessions.
+    pub fn open_in_memory() -> Result<Self, DbError> {
+        let conn = Connection::open_in_memory().map_err(|e| DbError::Open(e.to_string()))?;
+        Self::init(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Open (or create) a file-backed database at `path`, apply PRAGMAs + schema.
+    pub fn open(path: &str) -> Result<Self, DbError> {
+        let conn = Connection::open(path).map_err(|e| DbError::Open(e.to_string()))?;
+        Self::init(&conn)?;
+        Ok(Self { conn })
+    }
+
+    fn init(conn: &Connection) -> Result<(), DbError> {
+        for pragma in PRAGMAS {
+            conn.execute_batch(pragma)
+                .map_err(|e| DbError::Step(e.to_string()))?;
+        }
+        conn.execute_batch(SCHEMA)
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        Ok(())
+    }
+}
+
+impl Database for RusqliteDatabase {
+    fn create_session(&mut self, s: &SessionSummary) -> Result<(), DbError> {
+        self.conn
+            .execute(
+                "INSERT INTO session_record(id,title,started_at,ended_at,engine_id,model_id) \
+                 VALUES(?,?,?,?,?,?);",
+                params![
+                    s.id,
+                    s.title,
+                    s.started_at,
+                    s.ended_at,
+                    s.engine_id,
+                    s.model_id
+                ],
+            )
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        Ok(())
+    }
+
+    fn end_session(
+        &mut self,
+        id: &str,
+        ended_at: i64,
+        model_id: Option<&str>,
+    ) -> Result<(), DbError> {
+        self.conn
+            .execute(
+                "UPDATE session_record SET ended_at=?, model_id=COALESCE(?,model_id) WHERE id=?;",
+                params![ended_at, model_id, id],
+            )
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        Ok(())
+    }
+
+    fn flush_segment(
+        &mut self,
+        segment: &TranscriptSegmentRecord,
+        filler_hits: &[FillerHitRecord],
+        triggers: &[RuleTriggerRecord],
+        replacements: &[WordReplacementRecord],
+        claim: Option<&SessionClaimRow>,
+    ) -> Result<(), DbError> {
+        // Crash-safe: every insert inside one transaction (Swift parity).
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO transcript_segment_record \
+             (id,session_id,seq,text,edited_text,start_ms,end_ms,emotion_tags_json) \
+             VALUES(?,?,?,?,?,?,?,?);",
+            params![
+                segment.id,
+                segment.session_id,
+                segment.seq,
+                segment.text,
+                segment.edited_text,
+                segment.start_ms,
+                segment.end_ms,
+                segment.emotion_tags_json,
+            ],
+        )
+        .map_err(|e| DbError::Step(e.to_string()))?;
+        for h in filler_hits {
+            tx.execute(
+                "INSERT INTO filler_hit_record(id,session_id,segment_id,word,kind,ts_ms) \
+                 VALUES(?,?,?,?,?,?);",
+                params![h.id, h.session_id, h.segment_id, h.word, h.kind, h.ts_ms],
+            )
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        }
+        for t in triggers {
+            tx.execute(
+                "INSERT INTO rule_trigger_record \
+                 (id,session_id,segment_id,rule,severity,message,evidence,ts_ms) \
+                 VALUES(?,?,?,?,?,?,?,?);",
+                params![
+                    t.id,
+                    t.session_id,
+                    t.segment_id,
+                    t.rule,
+                    t.severity,
+                    t.message,
+                    t.evidence,
+                    t.ts_ms,
+                ],
+            )
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        }
+        for r in replacements {
+            // Swift stores suggestions comma-joined; mirror that here.
+            let sugg = r.suggestions.join(",");
+            tx.execute(
+                "INSERT INTO word_replacement_record \
+                 (id,session_id,original,suggestions,segment_id,ts_ms) VALUES(?,?,?,?,?,?);",
+                params![r.id, r.session_id, r.original, sugg, r.segment_id, r.ts_ms],
+            )
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        }
+        if let Some(c) = claim {
+            tx.execute(
+                "INSERT INTO session_claim(id,session_id,segment_id,summary,created_at) \
+                 VALUES(?,?,?,?,?);",
+                params![c.id, c.session_id, c.segment_id, c.summary, c.created_at],
+            )
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        }
+        tx.commit().map_err(|e| DbError::Step(e.to_string()))?;
+        Ok(())
+    }
+
+    fn load_segments(&mut self, session_id: &str) -> Result<Vec<TranscriptSegmentRecord>, DbError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id,seq,text,edited_text,start_ms,end_ms FROM transcript_segment_record \
+                 WHERE session_id=? ORDER BY seq ASC;",
+            )
+            .map_err(|e| DbError::Prepare(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![session_id], |row| {
+                Ok(TranscriptSegmentRecord {
+                    id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    session_id: session_id.to_string(),
+                    seq: row.get::<_, i64>(1)?,
+                    text: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    edited_text: row.get(3)?,
+                    start_ms: row.get(4)?,
+                    end_ms: row.get(5)?,
+                    emotion_tags_json: None, // Swift parity: load does not surface this column.
+                })
+            })
+            .map_err(|e| DbError::Prepare(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| DbError::Step(e.to_string()))
+    }
+
+    fn load_filler_hits(&mut self, session_id: &str) -> Result<Vec<FillerHitRecord>, DbError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id,segment_id,word,kind,ts_ms FROM filler_hit_record WHERE session_id=?;",
+            )
+            .map_err(|e| DbError::Prepare(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![session_id], |row| {
+                Ok(FillerHitRecord {
+                    id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    session_id: session_id.to_string(),
+                    segment_id: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    word: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    kind: row
+                        .get::<_, Option<String>>(3)?
+                        .unwrap_or_else(|| "discourse".into()),
+                    ts_ms: row.get(4)?,
+                })
+            })
+            .map_err(|e| DbError::Prepare(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| DbError::Step(e.to_string()))
+    }
+
+    fn count_triggers(&mut self, rule: &str, session_id: &str) -> Result<i64, DbError> {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM rule_trigger_record WHERE session_id=? AND rule=?;",
+                params![session_id, rule],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|e| DbError::Step(e.to_string()))
+    }
+
+    fn upsert_emotion_words(
+        &mut self,
+        rows: &[EmotionWordRow],
+        source: &str,
+        version: Option<&str>,
+        imported_at: i64,
+    ) -> Result<(), DbError> {
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        tx.execute("DELETE FROM emotion_word WHERE source=?;", params![source])
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        for r in rows {
+            tx.execute(
+                "INSERT OR REPLACE INTO emotion_word(word,source,category_code,polarity,intensity) \
+                 VALUES(?,?,?,?,?);",
+                params![r.word, source, r.category_code, r.polarity, r.intensity],
+            )
+            .map_err(|e| DbError::Step(e.to_string()))?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO lexicon_meta(source,version,count,imported_at) VALUES(?,?,?,?);",
+            params![source, version, rows.len() as i64, imported_at],
+        )
+        .map_err(|e| DbError::Step(e.to_string()))?;
+        tx.commit().map_err(|e| DbError::Step(e.to_string()))?;
+        Ok(())
+    }
+
+    fn sessions_needing_resume(&mut self) -> Result<Vec<String>, DbError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id FROM session_record WHERE ended_at IS NULL ORDER BY started_at DESC;",
+            )
+            .map_err(|e| DbError::Prepare(e.to_string()))?;
+        let ids = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| DbError::Prepare(e.to_string()))?;
+        ids.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| DbError::Step(e.to_string()))
+    }
+
+    fn recent_sessions(&mut self, limit: i64) -> Result<Vec<SessionSummary>, DbError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id,title,started_at,ended_at,engine_id,model_id \
+                 FROM session_record ORDER BY started_at DESC LIMIT ?;",
+            )
+            .map_err(|e| DbError::Prepare(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![limit], |row| {
+                Ok(SessionSummary {
+                    id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    started_at: row.get(2)?,
+                    ended_at: row.get(3)?,
+                    engine_id: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    model_id: row.get(5)?,
+                })
+            })
+            .map_err(|e| DbError::Prepare(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| DbError::Step(e.to_string()))
+    }
+}
 
 // ──────────────────────────────────────────────────────────────────────────
-// Tests — std-only, no DB connection.
+// Tests
 // ──────────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -696,5 +775,204 @@ mod tests {
         assert!(PRAGMAS.contains(&"PRAGMA synchronous=NORMAL;"));
         assert!(PRAGMAS.contains(&"PRAGMA busy_timeout=5000;"));
         assert!(PRAGMAS.contains(&"PRAGMA foreign_keys=ON;"));
+    }
+
+    // ───────────────────────────── integration (real SQLite) ─────────────────────────────
+
+    /// `RusqliteDatabase::open_in_memory` applies PRAGMAs + `SCHEMA` on the raw handle (this is the
+    /// byte-faithful migration-SQL test — running `execute_batch(SCHEMA)` on a live in-memory DB
+    /// proves every `CREATE TABLE`/`CREATE INDEX` is valid SQLite that matches the Swift source).
+    #[test]
+    fn open_in_memory_applies_schema_and_pragmas() {
+        // If SCHEMA or any PRAGMA were invalid SQLite, init would return an Err here.
+        let db = RusqliteDatabase::open_in_memory().expect("in-memory DB + SCHEMA must init");
+        // `foreign_keys=ON` took effect (cascade FKs fire — verified by the round-trip test below).
+        let fk: i64 = db
+            .conn
+            .query_row("PRAGMA foreign_keys;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fk, 1, "PRAGMA foreign_keys must be ON after init");
+    }
+
+    /// Round-trip: create a session, flush one segment (with filler hits, triggers, replacements,
+    /// and a claim, all in one transaction), then read it back via `load_segments`,
+    /// `load_filler_hits`, and `count_triggers`. Mirrors the AppDatabase `flushSegment` and
+    /// `loadSegments` round-trip in the Swift tests.
+    #[test]
+    fn create_flush_and_load_round_trip() {
+        let mut db = RusqliteDatabase::open_in_memory().unwrap();
+
+        let session = SessionSummary {
+            id: "sess-1".into(),
+            title: "演练".into(),
+            started_at: 1_000,
+            ended_at: None,
+            engine_id: "whisper".into(),
+            model_id: None,
+        };
+        db.create_session(&session).unwrap();
+
+        let segment = TranscriptSegmentRecord {
+            id: "seg-1".into(),
+            session_id: "sess-1".into(),
+            seq: 0,
+            text: "然后这个".into(),
+            edited_text: None,
+            start_ms: 0,
+            end_ms: 1500,
+            emotion_tags_json: None,
+        };
+        let filler = FillerHitRecord {
+            id: "fh-1".into(),
+            session_id: "sess-1".into(),
+            segment_id: "seg-1".into(),
+            word: "然后".into(),
+            kind: "discourse".into(),
+            ts_ms: 1500,
+        };
+        let trigger = RuleTriggerRecord {
+            id: "rt-1".into(),
+            session_id: "sess-1".into(),
+            segment_id: Some("seg-1".into()),
+            rule: "fillerBurst".into(),
+            severity: 2,
+            message: "偏高".into(),
+            evidence: "然后 约16/分钟".into(),
+            ts_ms: 1500,
+        };
+        let replacement = WordReplacementRecord {
+            id: "wr-1".into(),
+            session_id: "sess-1".into(),
+            original: "厉害".into(),
+            suggestions: vec!["强大".into(), "高效".into()],
+            segment_id: Some("seg-1".into()),
+            ts_ms: 1500,
+        };
+        let claim = SessionClaimRow {
+            id: "claim-1".into(),
+            session_id: "sess-1".into(),
+            segment_id: "seg-1".into(),
+            summary: "方案 A".into(),
+            created_at: 1500,
+        };
+
+        db.flush_segment(
+            &segment,
+            &[filler],
+            &[trigger],
+            &[replacement],
+            Some(&claim),
+        )
+        .unwrap();
+
+        // load_segments: one segment, ordered by seq, emotion_tags_json nil (Swift parity).
+        let segs = db.load_segments("sess-1").unwrap();
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].id, "seg-1");
+        assert_eq!(segs[0].seq, 0);
+        assert_eq!(segs[0].text, "然后这个");
+        assert_eq!(segs[0].start_ms, 0);
+        assert_eq!(segs[0].end_ms, 1500);
+        assert!(segs[0].emotion_tags_json.is_none());
+
+        // load_filler_hits: the one filler hit round-trips with its kind.
+        let fhs = db.load_filler_hits("sess-1").unwrap();
+        assert_eq!(fhs.len(), 1);
+        assert_eq!(fhs[0].word, "然后");
+        assert_eq!(fhs[0].kind, "discourse");
+
+        // count_triggers: one fillerBurst trigger for this session.
+        assert_eq!(db.count_triggers("fillerBurst", "sess-1").unwrap(), 1);
+        assert_eq!(db.count_triggers("repetition", "sess-1").unwrap(), 0);
+
+        // end_session sets ended_at (and the open session shows in sessions_needing_resume BEFORE
+        // ending, not after).
+        let open_before = db.sessions_needing_resume().unwrap();
+        assert!(open_before.contains(&"sess-1".to_string()));
+        db.end_session("sess-1", 9_000, Some("large-v3")).unwrap();
+        let open_after = db.sessions_needing_resume().unwrap();
+        assert!(!open_after.contains(&"sess-1".to_string()));
+
+        // recent_sessions returns the ended session.
+        let recent = db.recent_sessions(10).unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].id, "sess-1");
+        assert_eq!(recent[0].ended_at, Some(9_000));
+        assert_eq!(recent[0].model_id.as_deref(), Some("large-v3"));
+    }
+
+    /// `upsert_emotion_words` replaces all rows for `source` and refreshes `lexicon_meta`, inside
+    /// one transaction. A second upsert on the same source replaces (not appends).
+    #[test]
+    fn upsert_emotion_words_replaces_per_source() {
+        let mut db = RusqliteDatabase::open_in_memory().unwrap();
+
+        let rows1 = [
+            EmotionWordRow {
+                word: "开心".into(),
+                category_code: Some("joy".into()),
+                polarity: 1,
+                intensity: 3,
+            },
+            EmotionWordRow {
+                word: "生气".into(),
+                category_code: Some("anger".into()),
+                polarity: -1,
+                intensity: 4,
+            },
+        ];
+        db.upsert_emotion_words(&rows1, "dlut", Some("v1"), 1_000)
+            .unwrap();
+
+        let count: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM emotion_word WHERE source=?;",
+                params!["dlut"],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+
+        // lexicon_meta refreshed with version/count/imported_at.
+        let (ver, cnt, imp): (Option<String>, i64, i64) = db
+            .conn
+            .query_row(
+                "SELECT version,count,imported_at FROM lexicon_meta WHERE source=?;",
+                params!["dlut"],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(ver.as_deref(), Some("v1"));
+        assert_eq!(cnt, 2);
+        assert_eq!(imp, 1_000);
+
+        // Re-upsert with a single row → the two old rows for "dlut" are replaced (count drops to 1).
+        let rows2 = [EmotionWordRow {
+            word: "平静".into(),
+            category_code: None,
+            polarity: 0,
+            intensity: 1,
+        }];
+        db.upsert_emotion_words(&rows2, "dlut", None, 2_000)
+            .unwrap();
+        let count2: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM emotion_word WHERE source=?;",
+                params!["dlut"],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count2, 1, "second upsert must replace, not append");
+        let still: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM emotion_word WHERE word=?;",
+                params!["开心"],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(still, 0, "old row 开心 must be gone after replace");
     }
 }

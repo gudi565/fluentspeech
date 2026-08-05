@@ -5,12 +5,15 @@
 //!   tier-3 fallback to json_object with the schema inlined into the prompt.
 //! - Anthropic native (Claude): tool_use + strict `input_schema` (no json_object fallback).
 //!
-//! STD-ONLY: a tiny `Json` builder + recursive-descent parser stands in for
-//! `serde_json` / `JSONSerialization` (crates.io is blocked by a dead local proxy; serde_json
-//! hot-swaps in later). The response extractors use std-only string search for the known shapes;
-//! serde_json replaces them too once available.
+//! Production-backed: request bodies are built with [`serde_json::Value`] and responses are parsed
+//! with serde_json; the 3-tier caller is an `async fn` generic over a `send` closure so it is both
+//! unit-testable (inject an instant-future mock) and production-backed (via
+//! [`call_structured_with_client`] + a real [`reqwest::Client`]).
 
 use std::fmt;
+use std::future::Future;
+
+use serde_json::{json, Value};
 
 // ===========================================================================
 // Errors
@@ -120,7 +123,7 @@ impl ProviderKind {
 }
 
 /// Wire-format + endpoint config. The Swift struct also carries a UUID `id` for SwiftUI identity;
-/// omitted here (std-only — no `uuid` crate).
+/// omitted here (host layer owns identity).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderConfig {
     pub wire_format: WireFormat,
@@ -208,7 +211,9 @@ impl StructuredRequest {
 // HTTP request envelope
 // ===========================================================================
 
-/// Plain HTTP request envelope. std-only — the real transport (reqwest) hot-swaps in later.
+/// Plain HTTP request envelope. The adapters build this; [`call_structured`] converts it into a
+/// real `reqwest::Request` (see [`send_reqwest`]). Kept as a plain struct so request-construction
+/// and [`SecretScrubber::redacted`] are unit-testable without a live socket.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpRequest {
     pub method: String,
@@ -223,306 +228,6 @@ impl HttpRequest {
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
-    }
-}
-
-// ===========================================================================
-// Tiny std-only JSON value builder + parser (stands in for serde_json)
-// ===========================================================================
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Json {
-    Null,
-    Bool(bool),
-    F64(f64),
-    I64(i64),
-    Str(String),
-    Arr(Vec<Json>),
-    /// Insertion-ordered pairs — deterministic output (stable prefixes matter for Anthropic caching).
-    Obj(Vec<(String, Json)>),
-}
-
-impl Json {
-    pub fn obj(pairs: &[(&str, Json)]) -> Json {
-        Json::Obj(
-            pairs
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.clone()))
-                .collect(),
-        )
-    }
-    pub fn arr(items: &[Json]) -> Json {
-        Json::Arr(items.to_vec())
-    }
-    pub fn s<T: Into<String>>(v: T) -> Json {
-        Json::Str(v.into())
-    }
-
-    pub fn to_string(&self) -> String {
-        let mut out = String::new();
-        self.write(&mut out);
-        out
-    }
-
-    fn write(&self, out: &mut String) {
-        match self {
-            Json::Null => out.push_str("null"),
-            Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Json::F64(x) => {
-                if x.is_finite() {
-                    out.push_str(&format!("{}", x));
-                } else {
-                    out.push_str("null"); // JSON has no NaN/Infinity
-                }
-            }
-            Json::I64(n) => out.push_str(&format!("{}", n)),
-            Json::Str(s) => {
-                out.push('"');
-                escape_string_into(s, out);
-                out.push('"');
-            }
-            Json::Arr(items) => {
-                out.push('[');
-                for (i, it) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    it.write(out);
-                }
-                out.push(']');
-            }
-            Json::Obj(pairs) => {
-                out.push('{');
-                for (i, (k, v)) in pairs.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    out.push('"');
-                    escape_string_into(k, out);
-                    out.push('"');
-                    out.push(':');
-                    v.write(out);
-                }
-                out.push('}');
-            }
-        }
-    }
-}
-
-fn escape_string_into(s: &str, out: &mut String) {
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0C}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-}
-
-/// Minimal recursive-descent JSON parser (std-only). Accepts schema payloads from `Schema.encode`
-/// and round-trips `Json::to_string` output. serde_json replaces it later.
-pub fn parse_json(input: &str) -> Result<Json, String> {
-    let bytes = input.as_bytes();
-    let mut i = 0usize;
-    let v = parse_value(bytes, &mut i)?;
-    skip_ws(bytes, &mut i);
-    Ok(v)
-}
-
-fn skip_ws(b: &[u8], i: &mut usize) {
-    while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\n' | b'\r') {
-        *i += 1;
-    }
-}
-
-/// Lead-byte → UTF-8 sequence length. Continuation bytes never start a sequence in valid input.
-fn utf8_len(b: u8) -> usize {
-    if b < 0x80 {
-        1
-    } else if b >> 5 == 0b110 {
-        2
-    } else if b >> 4 == 0b1110 {
-        3
-    } else if b >> 3 == 0b11110 {
-        4
-    } else {
-        1
-    }
-}
-
-fn parse_value(b: &[u8], i: &mut usize) -> Result<Json, String> {
-    skip_ws(b, i);
-    if *i >= b.len() {
-        return Err("unexpected end of input".into());
-    }
-    match b[*i] {
-        b'{' => parse_object(b, i),
-        b'[' => parse_array(b, i),
-        b'"' => parse_string(b, i).map(Json::Str),
-        b't' | b'f' => parse_bool(b, i),
-        b'n' => parse_null(b, i),
-        b'-' | b'0'..=b'9' => parse_number(b, i),
-        c => Err(format!("unexpected char '{}'", c as char)),
-    }
-}
-
-fn parse_object(b: &[u8], i: &mut usize) -> Result<Json, String> {
-    *i += 1; // consume '{'
-    let mut pairs = Vec::new();
-    skip_ws(b, i);
-    if *i < b.len() && b[*i] == b'}' {
-        *i += 1;
-        return Ok(Json::Obj(pairs));
-    }
-    loop {
-        skip_ws(b, i);
-        if *i >= b.len() || b[*i] != b'"' {
-            return Err("expected object key".into());
-        }
-        let key = parse_string(b, i)?;
-        skip_ws(b, i);
-        if *i >= b.len() || b[*i] != b':' {
-            return Err("expected ':' after key".into());
-        }
-        *i += 1;
-        let val = parse_value(b, i)?;
-        pairs.push((key, val));
-        skip_ws(b, i);
-        if *i >= b.len() {
-            return Err("unterminated object".into());
-        }
-        match b[*i] {
-            b',' => *i += 1,
-            b'}' => {
-                *i += 1;
-                return Ok(Json::Obj(pairs));
-            }
-            c => return Err(format!("expected ',' or '}}', got '{}'", c as char)),
-        }
-    }
-}
-
-fn parse_array(b: &[u8], i: &mut usize) -> Result<Json, String> {
-    *i += 1; // consume '['
-    let mut items = Vec::new();
-    skip_ws(b, i);
-    if *i < b.len() && b[*i] == b']' {
-        *i += 1;
-        return Ok(Json::Arr(items));
-    }
-    loop {
-        let val = parse_value(b, i)?;
-        items.push(val);
-        skip_ws(b, i);
-        if *i >= b.len() {
-            return Err("unterminated array".into());
-        }
-        match b[*i] {
-            b',' => *i += 1,
-            b']' => {
-                *i += 1;
-                return Ok(Json::Arr(items));
-            }
-            c => return Err(format!("expected ',' or ']', got '{}'", c as char)),
-        }
-    }
-}
-
-fn parse_string(b: &[u8], i: &mut usize) -> Result<String, String> {
-    // b[*i] == '"'
-    *i += 1;
-    let mut s = String::new();
-    while *i < b.len() {
-        let c = b[*i];
-        if c == b'"' {
-            *i += 1;
-            return Ok(s);
-        } else if c == b'\\' {
-            *i += 1;
-            if *i >= b.len() {
-                return Err("unterminated escape".into());
-            }
-            match b[*i] {
-                b'"' => s.push('"'),
-                b'\\' => s.push('\\'),
-                b'/' => s.push('/'),
-                b'n' => s.push('\n'),
-                b't' => s.push('\t'),
-                b'r' => s.push('\r'),
-                b'b' => s.push('\u{08}'),
-                b'f' => s.push('\u{0C}'),
-                b'u' => {
-                    if *i + 4 >= b.len() {
-                        return Err("bad \\u escape".into());
-                    }
-                    let hex =
-                        std::str::from_utf8(&b[*i + 1..*i + 5]).map_err(|_| "bad \\u utf8")?;
-                    let n = u32::from_str_radix(hex, 16).map_err(|_| "bad \\u hex")?;
-                    if let Some(ch) = char::from_u32(n) {
-                        s.push(ch);
-                    }
-                    *i += 4;
-                }
-                other => return Err(format!("bad escape '\\{}'", other as char)),
-            }
-            *i += 1;
-        } else {
-            let len = utf8_len(c);
-            if *i + len > b.len() {
-                return Err("bad utf8 in string".into());
-            }
-            let chunk = std::str::from_utf8(&b[*i..*i + len]).map_err(|_| "bad utf8")?;
-            s.push_str(chunk);
-            *i += len;
-        }
-    }
-    Err("unterminated string".into())
-}
-
-fn parse_bool(b: &[u8], i: &mut usize) -> Result<Json, String> {
-    if b.len() >= *i + 4 && &b[*i..*i + 4] == b"true" {
-        *i += 4;
-        Ok(Json::Bool(true))
-    } else if b.len() >= *i + 5 && &b[*i..*i + 5] == b"false" {
-        *i += 5;
-        Ok(Json::Bool(false))
-    } else {
-        Err("bad literal".into())
-    }
-}
-
-fn parse_null(b: &[u8], i: &mut usize) -> Result<Json, String> {
-    if b.len() >= *i + 4 && &b[*i..*i + 4] == b"null" {
-        *i += 4;
-        Ok(Json::Null)
-    } else {
-        Err("bad literal".into())
-    }
-}
-
-fn parse_number(b: &[u8], i: &mut usize) -> Result<Json, String> {
-    let start = *i;
-    while *i < b.len() {
-        match b[*i] {
-            b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E' => *i += 1,
-            _ => break,
-        }
-    }
-    let text = std::str::from_utf8(&b[start..*i]).map_err(|_| "bad number utf8")?;
-    if text.contains('.') || text.contains('e') || text.contains('E') {
-        let f: f64 = text.parse().map_err(|_| format!("bad float '{}'", text))?;
-        Ok(Json::F64(f))
-    } else {
-        text.parse::<i64>()
-            .map(Json::I64)
-            .or_else(|_| text.parse::<f64>().map(Json::F64))
-            .map_err(|_| format!("bad number '{}'", text))
     }
 }
 
@@ -548,40 +253,25 @@ impl OpenAICompatAdapter {
         api_key: &str,
     ) -> Result<HttpRequest, LlmError> {
         let url = self.config.resolved_endpoint()?.to_string();
-        let schema = parse_json(&request.schema_json)
+        let schema: Value = serde_json::from_str(&request.schema_json)
             .map_err(|_| LlmError::InvalidResponse("schema is not valid JSON".into()))?;
-        let body = Json::obj(&[
-            ("model", Json::s(self.config.model.clone())),
-            (
-                "messages",
-                Json::arr(&[
-                    Json::obj(&[
-                        ("role", Json::s("system")),
-                        ("content", Json::s(request.system_prompt.clone())),
-                    ]),
-                    Json::obj(&[
-                        ("role", Json::s("user")),
-                        ("content", Json::s(request.user_message.clone())),
-                    ]),
-                ]),
-            ),
-            ("temperature", Json::F64(request.temperature)),
-            ("max_tokens", Json::I64(request.max_tokens as i64)),
-            (
-                "response_format",
-                Json::obj(&[
-                    ("type", Json::s("json_schema")),
-                    (
-                        "json_schema",
-                        Json::obj(&[
-                            ("name", Json::s(request.schema_name.clone())),
-                            ("strict", Json::Bool(true)),
-                            ("schema", schema),
-                        ]),
-                    ),
-                ]),
-            ),
-        ]);
+        let body = json!({
+            "model": self.config.model,
+            "messages": [
+                {"role": "system", "content": request.system_prompt},
+                {"role": "user", "content": request.user_message},
+            ],
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": request.schema_name,
+                    "strict": true,
+                    "schema": schema,
+                },
+            },
+        });
         Ok(HttpRequest {
             method: "POST".into(),
             url,
@@ -589,7 +279,8 @@ impl OpenAICompatAdapter {
                 ("Content-Type".into(), "application/json".into()),
                 ("Authorization".into(), format!("Bearer {}", api_key)),
             ],
-            body: body.to_string(),
+            body: serde_json::to_string(&body)
+                .map_err(|e| LlmError::InvalidResponse(e.to_string()))?,
         })
     }
 
@@ -605,25 +296,16 @@ impl OpenAICompatAdapter {
             "{}\n\n请严格按如下 JSON Schema 输出（仅返回 JSON 对象）：\n{}",
             request.user_message, request.schema_json
         );
-        let body = Json::obj(&[
-            ("model", Json::s(self.config.model.clone())),
-            (
-                "messages",
-                Json::arr(&[
-                    Json::obj(&[
-                        ("role", Json::s("system")),
-                        ("content", Json::s(request.system_prompt.clone())),
-                    ]),
-                    Json::obj(&[("role", Json::s("user")), ("content", Json::s(inlined))]),
-                ]),
-            ),
-            ("temperature", Json::F64(request.temperature)),
-            ("max_tokens", Json::I64(request.max_tokens as i64)),
-            (
-                "response_format",
-                Json::obj(&[("type", Json::s("json_object"))]),
-            ),
-        ]);
+        let body = json!({
+            "model": self.config.model,
+            "messages": [
+                {"role": "system", "content": request.system_prompt},
+                {"role": "user", "content": inlined},
+            ],
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
+            "response_format": {"type": "json_object"},
+        });
         Ok(HttpRequest {
             method: "POST".into(),
             url,
@@ -631,7 +313,8 @@ impl OpenAICompatAdapter {
                 ("Content-Type".into(), "application/json".into()),
                 ("Authorization".into(), format!("Bearer {}", api_key)),
             ],
-            body: body.to_string(),
+            body: serde_json::to_string(&body)
+                .map_err(|e| LlmError::InvalidResponse(e.to_string()))?,
         })
     }
 }
@@ -653,49 +336,31 @@ impl AnthropicAdapter {
         api_key: &str,
     ) -> Result<HttpRequest, LlmError> {
         let url = self.config.resolved_endpoint()?.to_string();
-        let schema = parse_json(&request.schema_json)
+        let schema: Value = serde_json::from_str(&request.schema_json)
             .map_err(|_| LlmError::InvalidResponse("schema is not valid JSON".into()))?;
-        let body = Json::obj(&[
-            ("model", Json::s(self.config.model.clone())),
-            ("max_tokens", Json::I64(request.max_tokens as i64)),
-            ("temperature", Json::F64(request.temperature)),
-            (
-                "system",
-                Json::arr(&[Json::obj(&[
-                    ("type", Json::s("text")),
-                    ("text", Json::s(request.system_prompt.clone())),
-                    (
-                        "cache_control",
-                        Json::obj(&[("type", Json::s("ephemeral"))]),
-                    ),
-                ])]),
-            ),
-            (
-                "messages",
-                Json::arr(&[Json::obj(&[
-                    ("role", Json::s("user")),
-                    ("content", Json::s(request.user_message.clone())),
-                ])]),
-            ),
-            (
-                "tools",
-                Json::arr(&[Json::obj(&[
-                    ("name", Json::s(request.schema_name.clone())),
-                    (
-                        "description",
-                        Json::s("Return the analysis result as a structured object."),
-                    ),
-                    ("input_schema", schema),
-                ])]),
-            ),
-            (
-                "tool_choice",
-                Json::obj(&[
-                    ("type", Json::s("tool")),
-                    ("name", Json::s(request.schema_name.clone())),
-                ]),
-            ),
-        ]);
+        let body = json!({
+            "model": self.config.model,
+            "max_tokens": request.max_tokens,
+            "temperature": request.temperature,
+            "system": [
+                {
+                    "type": "text",
+                    "text": request.system_prompt,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+            "messages": [
+                {"role": "user", "content": request.user_message},
+            ],
+            "tools": [
+                {
+                    "name": request.schema_name,
+                    "description": "Return the analysis result as a structured object.",
+                    "input_schema": schema,
+                }
+            ],
+            "tool_choice": {"type": "tool", "name": request.schema_name},
+        });
         Ok(HttpRequest {
             method: "POST".into(),
             url,
@@ -704,124 +369,51 @@ impl AnthropicAdapter {
                 ("x-api-key".into(), api_key.to_string()),
                 ("anthropic-version".into(), "2023-06-01".into()),
             ],
-            body: body.to_string(),
+            body: serde_json::to_string(&body)
+                .map_err(|e| LlmError::InvalidResponse(e.to_string()))?,
         })
     }
 }
 
 // ===========================================================================
-// Response extraction (std-only string search — serde_json replaces this later)
+// Response extraction (serde_json-backed)
 // ===========================================================================
 
 /// OpenAI/DeepSeek: pull the `content` string from `choices[0].message.content`. The content is
-/// itself a JSON object serialized as a string; we return that inner object text.
+/// itself a JSON object serialized as a string; we return that inner object text for the caller to
+/// deserialize into typed structs at the decode boundary.
 pub fn extract_structured_openai(body: &str) -> Result<String, LlmError> {
-    let key = "\"content\"";
-    let idx = body.find(key).ok_or(LlmError::NoStructuredOutput)?;
-    let b = body.as_bytes();
-    let mut i = idx + key.len();
-    while i < b.len() && (b[i].is_ascii_whitespace() || b[i] == b':') {
-        i += 1;
-    }
-    if i >= b.len() || b[i] != b'"' {
-        return Err(LlmError::InvalidResponse(
-            "content is not a JSON string".into(),
-        ));
-    }
-    i += 1; // opening quote
-    let mut out = String::new();
-    while i < b.len() {
-        let c = b[i];
-        if c == b'\\' {
-            i += 1;
-            if i >= b.len() {
-                break;
-            }
-            match b[i] {
-                b'"' => out.push('"'),
-                b'\\' => out.push('\\'),
-                b'/' => out.push('/'),
-                b'n' => out.push('\n'),
-                b't' => out.push('\t'),
-                b'r' => out.push('\r'),
-                b'b' => out.push('\u{08}'),
-                b'f' => out.push('\u{0C}'),
-                b'u' => {
-                    if i + 4 >= b.len() {
-                        return Err(LlmError::InvalidResponse("bad \\u in content".into()));
-                    }
-                    let hex = std::str::from_utf8(&b[i + 1..i + 5])
-                        .map_err(|_| LlmError::InvalidResponse("bad \\u utf8".into()))?;
-                    let n = u32::from_str_radix(hex, 16)
-                        .map_err(|_| LlmError::InvalidResponse("bad \\u hex".into()))?;
-                    if let Some(ch) = char::from_u32(n) {
-                        out.push(ch);
-                    }
-                    i += 4;
-                }
-                _ => {}
-            }
-            i += 1;
-        } else if c == b'"' {
-            return Ok(out);
-        } else {
-            let len = utf8_len(c);
-            if i + len > b.len() {
-                return Err(LlmError::InvalidResponse("bad utf8 in content".into()));
-            }
-            out.push_str(std::str::from_utf8(&b[i..i + len]).unwrap_or(""));
-            i += len;
-        }
-    }
-    Err(LlmError::InvalidResponse(
-        "unterminated content string".into(),
-    ))
+    let v: Value = serde_json::from_str(body)
+        .map_err(|e| LlmError::InvalidResponse(format!("body is not valid JSON: {e}")))?;
+    let content = v
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|c| c.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .ok_or(LlmError::NoStructuredOutput)?;
+    Ok(content.to_string())
 }
 
-/// Anthropic: pull the `input` object from `content[].input` (the tool_use block). Returns the
-/// object text (balanced braces, string-aware).
+/// Anthropic: pull the `input` object from the `content[].input` tool_use block. Returns the object
+/// serialized back to a JSON string.
 pub fn extract_structured_anthropic(body: &str) -> Result<String, LlmError> {
-    let key = "\"input\"";
-    let idx = body.find(key).ok_or(LlmError::NoStructuredOutput)?;
-    let b = body.as_bytes();
-    let mut i = idx + key.len();
-    while i < b.len() && (b[i].is_ascii_whitespace() || b[i] == b':') {
-        i += 1;
-    }
-    if i >= b.len() || b[i] != b'{' {
-        return Err(LlmError::InvalidResponse(
-            "input is not a JSON object".into(),
-        ));
-    }
-    let start = i;
-    let mut depth: i32 = 0;
-    let mut in_str = false;
-    let mut esc = false;
-    while i < b.len() {
-        let c = b[i];
-        if in_str {
-            if esc {
-                esc = false;
-            } else if c == b'\\' {
-                esc = true;
-            } else if c == b'"' {
-                in_str = false;
-            }
-        } else if c == b'"' {
-            in_str = true;
-        } else if c == b'{' {
-            depth += 1;
-        } else if c == b'}' {
-            depth -= 1;
-            if depth == 0 {
-                return Ok(body[start..=i].to_string());
+    let v: Value = serde_json::from_str(body)
+        .map_err(|e| LlmError::InvalidResponse(format!("body is not valid JSON: {e}")))?;
+    let content = v
+        .get("content")
+        .and_then(|c| c.as_array())
+        .ok_or(LlmError::NoStructuredOutput)?;
+    for item in content {
+        if item.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+            if let Some(input) = item.get("input") {
+                return serde_json::to_string(input)
+                    .map_err(|e| LlmError::InvalidResponse(e.to_string()));
             }
         }
-        i += 1;
     }
-    Err(LlmError::InvalidResponse(
-        "unterminated input object".into(),
-    ))
+    Err(LlmError::NoStructuredOutput)
 }
 
 // ===========================================================================
@@ -872,20 +464,56 @@ impl SecretScrubber {
 }
 
 // ===========================================================================
-// Transport + 3-tier control flow (ARCHITECTURE.md §6.3)
+// 3-tier control flow (ARCHITECTURE.md §6.3) — async, transport-injectable
 // ===========================================================================
 
-/// Injectable HTTP transport. The real impl (reqwest) hot-swaps in; tests inject a mock.
-pub trait HttpTransport {
-    fn send(&self, req: HttpRequest) -> Result<(u16, String), LlmError>;
+/// Convert the plain [`HttpRequest`] envelope into a real HTTP round-trip via [`reqwest::Client`].
+/// This is the production transport used by [`call_structured_with_client`].
+async fn send_reqwest(
+    client: reqwest::Client,
+    req: HttpRequest,
+) -> Result<(u16, String), LlmError> {
+    use reqwest::header::{HeaderName, HeaderValue};
+    let method = reqwest::Method::from_bytes(req.method.as_bytes())
+        .map_err(|e| LlmError::Transport(format!("bad method: {e}")))?;
+    let url = reqwest::Url::parse(&req.url)
+        .map_err(|e| LlmError::BadEndpoint(format!("{}: {e}", req.url)))?;
+    let mut http_req = reqwest::Request::new(method, url);
+    {
+        let headers = http_req.headers_mut();
+        for (k, v) in &req.headers {
+            let name = HeaderName::from_bytes(k.as_bytes())
+                .map_err(|e| LlmError::Transport(format!("bad header name {k}: {e}")))?;
+            let value = HeaderValue::from_str(v.as_str())
+                .map_err(|e| LlmError::Transport(format!("bad header value: {e}")))?;
+            headers.append(name, value);
+        }
+    }
+    *http_req.body_mut() = Some(req.body.into());
+    let resp = client
+        .execute(http_req)
+        .await
+        .map_err(|e| LlmError::Transport(e.to_string()))?;
+    let status = resp.status().as_u16();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| LlmError::Transport(e.to_string()))?;
+    Ok((status, text))
 }
 
-fn try_strict(
+/// One strict-tier attempt: build the strict request, `send` it, and on 2xx extract the structured
+/// object. On non-2xx returns the scrubbed HTTP error.
+async fn try_strict<F, Fut>(
     config: &ProviderConfig,
     request: &StructuredRequest,
     api_key: &str,
-    transport: &dyn HttpTransport,
-) -> Result<String, LlmError> {
+    send: &F,
+) -> Result<String, LlmError>
+where
+    F: Fn(HttpRequest) -> Fut,
+    Fut: Future<Output = Result<(u16, String), LlmError>>,
+{
     let req = match config.wire_format {
         WireFormat::OpenAICompatible => {
             OpenAICompatAdapter::new(config.clone()).build_request(request, api_key)?
@@ -894,7 +522,7 @@ fn try_strict(
             AnthropicAdapter::new(config.clone()).build_request(request, api_key)?
         }
     };
-    let (status, body) = transport.send(req)?;
+    let (status, body) = send(req).await?;
     if !(200..300).contains(&status) {
         return Err(LlmError::Http {
             status,
@@ -907,15 +535,20 @@ fn try_strict(
     }
 }
 
-fn try_json_object(
+/// Tier-3 (OpenAI-only) attempt: json_object mode.
+async fn try_json_object<F, Fut>(
     config: &ProviderConfig,
     request: &StructuredRequest,
     api_key: &str,
-    transport: &dyn HttpTransport,
-) -> Result<String, LlmError> {
+    send: &F,
+) -> Result<String, LlmError>
+where
+    F: Fn(HttpRequest) -> Fut,
+    Fut: Future<Output = Result<(u16, String), LlmError>>,
+{
     let req =
         OpenAICompatAdapter::new(config.clone()).build_json_object_request(request, api_key)?;
-    let (status, body) = transport.send(req)?;
+    let (status, body) = send(req).await?;
     if !(200..300).contains(&status) {
         return Err(LlmError::Http {
             status,
@@ -929,28 +562,47 @@ fn try_json_object(
 /// 1) json_schema strict  2) strict + "only valid JSON" nudge + larger budget
 /// 3) json_object with schema inlined (OpenAI-compat only). Anthropic surfaces the error after tier 2.
 ///
-/// Returns the structured object as a JSON text (serde_json parses it into typed structs at the
-/// call site, mirroring Swift's `[String: Any]` decode boundary).
-pub fn call_structured(
+/// Generic over a `send` closure so the tier logic is unit-testable (inject an instant-future mock)
+/// AND production-backed (via [`call_structured_with_client`]). Returns the structured object as a
+/// JSON text (serde_json parses it into typed structs at the call site, mirroring Swift's
+/// `[String: Any]` decode boundary).
+pub async fn call_structured<F, Fut>(
     config: &ProviderConfig,
     request: &StructuredRequest,
     api_key: &str,
-    transport: &dyn HttpTransport,
-) -> Result<String, LlmError> {
-    let first_err = match try_strict(config, request, api_key, transport) {
+    send: F,
+) -> Result<String, LlmError>
+where
+    F: Fn(HttpRequest) -> Fut,
+    Fut: Future<Output = Result<(u16, String), LlmError>>,
+{
+    let first_err = match try_strict(config, request, api_key, &send).await {
         Ok(s) => return Ok(s),
         Err(e) => e,
     };
     let nudged = request.nudged();
-    if let Ok(s) = try_strict(config, &nudged, api_key, transport) {
+    if let Ok(s) = try_strict(config, &nudged, api_key, &send).await {
         return Ok(s);
     }
     if config.wire_format == WireFormat::OpenAICompatible {
-        if let Ok(s) = try_json_object(config, request, api_key, transport) {
+        if let Ok(s) = try_json_object(config, request, api_key, &send).await {
             return Ok(s);
         }
     }
     Err(first_err)
+}
+
+/// Production entry point: run [`call_structured`] against a real [`reqwest::Client`]. Each tier's
+/// [`HttpRequest`] is converted to a `reqwest::Request` by [`send_reqwest`] and sent over TLS
+/// (`rustls` + `ring`, no system TLS deps).
+pub async fn call_structured_with_client(
+    client: &reqwest::Client,
+    config: &ProviderConfig,
+    request: &StructuredRequest,
+    api_key: &str,
+) -> Result<String, LlmError> {
+    let send = |req: HttpRequest| send_reqwest(client.clone(), req);
+    call_structured(config, request, api_key, send).await
 }
 
 #[cfg(test)]
@@ -1004,7 +656,7 @@ mod tests {
         assert!(!dumped.contains("ant-key-secret-456"));
     }
 
-    /// Mirror of LLMTests.testOpenAIExtractParsesContentString
+    /// Mirror of LLMTests.testOpenAIExtractParsesContentString — now via serde_json.
     #[test]
     fn openai_extract_parses_content_string() {
         let payload = "{\"choices\":[{\"message\":{\"content\":\"{\\\"triggers\\\":[],\\\"topic_estimate\\\":\\\"x\\\",\\\"overall_assessment\\\":\\\"y\\\"}\"}}]}";
@@ -1014,7 +666,7 @@ mod tests {
         assert!(s.contains("\"y\""));
     }
 
-    /// Mirror of LLMTests.testAnthropicExtractParsesToolUseInput
+    /// Mirror of LLMTests.testAnthropicExtractParsesToolUseInput — now via serde_json.
     #[test]
     fn anthropic_extract_parses_tool_use_input() {
         let payload = "{\"content\":[{\"type\":\"tool_use\",\"name\":\"realtime_result\",\"input\":{\"triggers\":[],\"topic_estimate\":\"t\",\"overall_assessment\":\"a\"}}]}";
@@ -1045,30 +697,6 @@ mod tests {
     }
 
     #[test]
-    fn json_escapes_and_round_trips() {
-        let j = Json::arr(&[
-            Json::obj(&[
-                ("k", Json::s("a\"b\nc")),
-                ("n", Json::I64(3)),
-                ("f", Json::F64(0.5)),
-                ("b", Json::Bool(true)),
-            ]),
-            Json::Null,
-        ]);
-        let s = j.to_string();
-        assert!(
-            s.contains("\"k\":\"a\\\"b\\nc\""),
-            "quotes/newlines must be escaped"
-        );
-        assert!(s.contains("\"n\":3"));
-        assert!(s.contains("\"f\":0.5"));
-        assert!(s.contains("true"));
-        // round trip
-        let parsed = parse_json(&s).unwrap();
-        assert_eq!(parsed.to_string(), s);
-    }
-
-    #[test]
     fn openai_json_object_request_shape() {
         let cfg = ProviderConfig::defaults(ProviderKind::Deepseek, "deepseek-chat");
         let adapter = OpenAICompatAdapter::new(cfg);
@@ -1079,24 +707,32 @@ mod tests {
         assert!(http.body.contains("仅返回 JSON 对象"));
     }
 
-    struct MockTransport {
-        responses: RefCell<Vec<Result<(u16, String), LlmError>>>,
+    /// serde_json preserves the exact schema bytes through build_request (parse + re-emit).
+    #[test]
+    fn schema_round_trips_through_serde_json() {
+        let cfg = ProviderConfig::defaults(ProviderKind::Openai, "gpt-4o");
+        let adapter = OpenAICompatAdapter::new(cfg);
+        let req = StructuredRequest::new("sys", "u", schema(), "realtime_result", 0.0, 2048);
+        let http = adapter.build_request(&req, "sk-x").unwrap();
+        // The schema object survives parse → re-emit intact (key/value present, valid JSON).
+        let body: Value = serde_json::from_str(&http.body).unwrap();
+        let schema_obj = &body["response_format"]["json_schema"]["schema"];
+        assert_eq!(schema_obj["type"], "object");
+        assert_eq!(schema_obj["properties"]["topic_estimate"]["type"], "string");
+        assert!(schema_obj["required"].is_array());
     }
-    impl MockTransport {
-        fn new(rs: Vec<Result<(u16, String), LlmError>>) -> Self {
-            Self {
-                responses: RefCell::new(rs),
-            }
-        }
-    }
-    impl HttpTransport for MockTransport {
-        fn send(&self, _req: HttpRequest) -> Result<(u16, String), LlmError> {
-            let mut v = self.responses.borrow_mut();
-            if v.is_empty() {
-                Err(LlmError::Transport("no more mock responses".into()))
-            } else {
-                v.remove(0)
-            }
+
+    /// Build a mock `send` closure that drains `responses` in order and never panics (returns a
+    /// Transport error once exhausted). Each call returns an instant `Ready` future.
+    fn mock_send(
+        responses: Vec<Result<(u16, String), LlmError>>,
+    ) -> impl Fn(HttpRequest) -> std::future::Ready<Result<(u16, String), LlmError>> {
+        // Reverse once at build time so each call is a single `borrow_mut().pop()` (no double
+        // borrow) while still draining in the caller's insertion order.
+        let cell = RefCell::new(responses.into_iter().rev().collect::<Vec<_>>());
+        move |_req: HttpRequest| match cell.borrow_mut().pop() {
+            Some(r) => std::future::ready(r),
+            None => std::future::ready(Err(LlmError::Transport("no more mock responses".into()))),
         }
     }
 
@@ -1105,50 +741,52 @@ mod tests {
         "{\"choices\":[{\"message\":{\"content\":\"{\\\"ok\\\":true}\"}}]}".into()
     }
 
-    #[test]
-    fn caller_succeeds_on_strict_tier1() {
+    #[tokio::test]
+    async fn caller_succeeds_on_strict_tier1() {
         let cfg = ProviderConfig::defaults(ProviderKind::Deepseek, "deepseek-chat");
         let req = StructuredRequest::new("sys", "u", schema(), "r", 0.0, 1024);
-        let t = MockTransport::new(vec![Ok((200, ok_body()))]);
-        let out = call_structured(&cfg, &req, "sk-x", &t).unwrap();
+        let send = mock_send(vec![Ok((200, ok_body()))]);
+        let out = call_structured(&cfg, &req, "sk-x", send).await.unwrap();
         assert!(out.contains("\"ok\":true"));
     }
 
-    #[test]
-    fn caller_falls_through_to_nudge_tier2() {
+    #[tokio::test]
+    async fn caller_falls_through_to_nudge_tier2() {
         let cfg = ProviderConfig::defaults(ProviderKind::Deepseek, "deepseek-chat");
         let req = StructuredRequest::new("sys", "u", schema(), "r", 0.0, 1024);
-        let t = MockTransport::new(vec![
+        let send = mock_send(vec![
             Ok((500, "server error".into())), // tier-1 HTTP error
             Ok((200, ok_body())),             // tier-2 (nudged) succeeds
         ]);
-        let out = call_structured(&cfg, &req, "sk-x", &t).unwrap();
+        let out = call_structured(&cfg, &req, "sk-x", send).await.unwrap();
         assert!(out.contains("\"ok\":true"));
     }
 
-    #[test]
-    fn caller_falls_through_to_json_object_tier3() {
+    #[tokio::test]
+    async fn caller_falls_through_to_json_object_tier3() {
         let cfg = ProviderConfig::defaults(ProviderKind::Deepseek, "deepseek-chat");
         let req = StructuredRequest::new("sys", "u", schema(), "r", 0.0, 1024);
-        let t = MockTransport::new(vec![
+        let send = mock_send(vec![
             Ok((500, "x".into())), // tier-1
             Ok((500, "y".into())), // tier-2
             Ok((200, ok_body())),  // tier-3 json_object
         ]);
-        let out = call_structured(&cfg, &req, "sk-x", &t).unwrap();
+        let out = call_structured(&cfg, &req, "sk-x", send).await.unwrap();
         assert!(out.contains("\"ok\":true"));
     }
 
-    #[test]
-    fn caller_surfaces_scrubbed_error_when_all_tiers_fail() {
+    #[tokio::test]
+    async fn caller_surfaces_scrubbed_error_when_all_tiers_fail() {
         let cfg = ProviderConfig::defaults(ProviderKind::Deepseek, "deepseek-chat");
         let req = StructuredRequest::new("sys", "u", schema(), "r", 0.0, 1024);
-        let t = MockTransport::new(vec![
+        let send = mock_send(vec![
             Ok((500, "secret-leaked-xyz".into())), // tier-1
             Ok((500, "y".into())),                 // tier-2
             Ok((500, "z".into())),                 // tier-3
         ]);
-        let err = call_structured(&cfg, &req, "secret-leaked-xyz", &t).unwrap_err();
+        let err = call_structured(&cfg, &req, "secret-leaked-xyz", send)
+            .await
+            .unwrap_err();
         match err {
             LlmError::Http { body, .. } => {
                 assert!(!body.contains("secret-leaked-xyz"), "key must be scrubbed");
@@ -1158,28 +796,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn anthropic_caller_skips_json_object_tier() {
+    #[tokio::test]
+    async fn anthropic_caller_skips_json_object_tier() {
         // Anthropic has no tier-3; two failures surface the first error (only 2 sends happen).
         let cfg = ProviderConfig::defaults(ProviderKind::Anthropic, "claude-haiku-4-5");
         let req = StructuredRequest::new("sys", "u", schema(), "r", 0.0, 1024);
-        let t = MockTransport::new(vec![
+        let send = mock_send(vec![
             Ok((500, "a".into())),
             Ok((500, "b".into())),
             Ok((200, ok_body())), // would be tier-3 — must NOT be reached for Anthropic
         ]);
-        let err = call_structured(&cfg, &req, "k", &t).unwrap_err();
+        let err = call_structured(&cfg, &req, "k", send).await.unwrap_err();
         assert!(matches!(err, LlmError::Http { .. }));
-    }
-
-    #[test]
-    fn parse_json_handles_schema_and_unicode() {
-        let s = "{\"type\":\"object\",\"emoji\":\"你好\",\"n\":-3,\"f\":2.5,\"arr\":[true,null]}";
-        let j = parse_json(s).unwrap();
-        let out = j.to_string();
-        assert!(out.contains("\"emoji\":\"你好\""));
-        assert!(out.contains("\"n\":-3"));
-        assert!(out.contains("\"f\":2.5"));
-        assert!(out.contains("[true,null]"));
     }
 }

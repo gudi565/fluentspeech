@@ -73,11 +73,9 @@ fn is_sentence_terminator(c: char) -> bool {
 /// repetition gate. Port of Swift `ContentTokens.extract(_:fillerSet:)`. Mirrors the Swift filter
 /// exactly: an atom is content iff it is NOT a discourse filler, NOT a particle, and NOT "对".
 ///
-/// NOTE: under the P0 [`crate::tokenizer::CharTokenizer`] each CJK char is its own atom, so a
-/// multi-char filler entry (e.g. 这个) appears here as separate 这/个 atoms and is therefore NOT
-/// stripped. This only means the gate is slightly more permissive at P0; the upgrade path is the
-/// P1 `jieba-rs` tokenizer, which emits 这个 as a single atom (then this filter strips it, exactly
-/// like Swift `NLTokenizer`).
+/// Under the production `jieba-rs` tokenizer a multi-char filler entry (e.g. 这个) is a single
+/// atom, so it is stripped here exactly like Swift `NLTokenizer` (CharTokenizer would have left
+/// 这/个 as separate atoms — more permissive — which is why jieba is the default).
 fn extract_content_tokens(atoms: &[Token], matcher: &FillerMatcher) -> Vec<String> {
     atoms
         .iter()

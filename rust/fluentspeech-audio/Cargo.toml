@@ -1,0 +1,18 @@
+[package]
+name = "fluentspeech-audio"
+version = "0.1.0"
+edition = "2021"
+description = "Cross-platform mic capture → 16kHz mono f32 WAV (Tauri P2a; mirrors Swift AudioCapture)"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "record"
+path = "src/bin/record.rs"
+
+[dependencies]
+cpal = "0.15"
+rtrb = "0.3"
+rubato = "0.16"
+anyhow = "1"

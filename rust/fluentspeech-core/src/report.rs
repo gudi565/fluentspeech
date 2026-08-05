@@ -947,7 +947,7 @@ mod tests {
     fn make_data_stats_reflects_inputs() {
         let segs = [ReportSegment {
             id: "seg-1".to_string(),
-            effective_text: "然后然后然后".to_string(), // 6 chars, 6 atoms
+            effective_text: "然后然后然后".to_string(), // 6 chars; jieba → 3 word atoms (然后/然后/然后)
             start_ms: 0,
             end_ms: 60_000,
         }];
@@ -972,8 +972,10 @@ mod tests {
         assert_eq!(ds.repetition_count, 2);
         assert_eq!(ds.vague_word_count, 1);
         assert_eq!(ds.char_count, 6);
-        // density = (word_count - (filler + vague)) / word_count = (6 - (1+1)) / 6 = 4/6
-        assert!((ds.expression_density - (4.0 / 6.0)).abs() < 1e-9);
+        // jieba segments 然后然后然后 into 3 word atoms → word_count = 3.
+        assert_eq!(ds.word_count, 3);
+        // density = (word_count - (filler + vague)) / word_count = (3 - (1+1)) / 3 = 1/3
+        assert!((ds.expression_density - (1.0 / 3.0)).abs() < 1e-9);
     }
 
     /// `peak_filler_phase` returns 全程 when fewer than 3 segments, and a phase label otherwise.

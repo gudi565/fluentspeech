@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::tokenizer::{AdjacencyMerger, CharTokenizer, Tokenizer};
+use crate::tokenizer::{AdjacencyMerger, JiebaTokenizer, Tokenizer};
 
 // ---- Filler set (Swift: `FillerSet`) ----
 
@@ -184,7 +184,7 @@ impl FillerMatcher {
             .iter()
             .map(|w| (w.clone(), w.clone()))
             .collect();
-        let merger = AdjacencyMerger::new(&entries, &CharTokenizer);
+        let merger = AdjacencyMerger::new(&entries, &JiebaTokenizer);
         Self {
             set,
             dui_silence_threshold_ms,
@@ -200,7 +200,7 @@ impl FillerMatcher {
         segment: &FillerSegment,
         trailing_silence_ms_by_offset: &HashMap<usize, i64>,
     ) -> FillerMatchResult {
-        let atoms = CharTokenizer.atoms(&segment.effective_text);
+        let atoms = JiebaTokenizer.atoms(&segment.effective_text);
         let merged = self.merger.merge(&atoms);
         let mut tokens: Vec<AnalyzedToken> = Vec::new();
         let mut hits: Vec<FillerHit> = Vec::new();

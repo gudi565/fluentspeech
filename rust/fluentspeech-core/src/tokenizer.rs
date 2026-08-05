@@ -2,21 +2,27 @@
 //!
 //! Port of `FluentSpeechCore/Analysis/Tokenizer.swift` (the `TokenAtom` / `Tokenizer` /
 //! `AdjacencyMerger` parts). This module HOSTS the shared `Token` / `Tokenizer` trait /
-//! `CharTokenizer` / `AdjacencyMerger<Payload>` so that `fillers.rs` and `vague_word.rs` can both
-//! `use crate::tokenizer::{...}` without a circular dependency.
+//! `CharTokenizer` / `JiebaTokenizer` / `AdjacencyMerger<Payload>` so that `fillers.rs` and
+//! `vague_word.rs` can both `use crate::tokenizer::{...}` without a circular dependency.
 //!
-//! `CharTokenizer` is the `NLTokenizer(.word)` substitute for the pure-Rust port (no Apple
-//! NaturalLanguage crate, no jieba-rs yet). It groups runs of ASCII letters into single Latin
-//! tokens and emits each CJK character as its own atom — exactly the atom-of-truth granularity the
-//! adjacency-merge trie expects. Whitespace and punctuation are dropped (matching `NLTokenizer(.word)`
-//! which emits only word tokens). Offsets are char-based (`Swift` uses `Character` offsets; for BMP
-//! Chinese + ASCII text the two agree).
+//! `JiebaTokenizer` is the production `NLTokenizer(.word)` substitute, backed by `jieba-rs`
+//! (CJK word segmentation + Latin word splitting). Offsets are char-based (jieba-rs advances its
+//! token offsets by `chars().count()`) so the rest of the pipeline — highlighting, silence maps,
+//! `MergedAtom` spans — keeps speaking the same offset language as [`CharTokenizer`].
+//! Whitespace and punctuation tokens are dropped (matching `NLTokenizer(.word)` which emits
+//! only word tokens).
+//!
+//! [`CharTokenizer`] is retained as a deterministic char-level fallback for tests that need
+//! atom-of-truth granularity without depending on the jieba dict.
 //!
 //! Per ARCHITECTURE.md §3.4: tokens are ATOMS and are never split. The trie walks the token stream
 //! and merges ADJACENT tokens whose concatenation EXACTLY equals a lexicon entry. Greedy
 //! longest-match; leftmost tie-break. An automaton hit can never split an atom.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use jieba_rs::{Jieba, TokenizeMode};
 
 // ---- Word-level atoms (Swift: `TokenAtom`) ----
 
@@ -43,9 +49,11 @@ pub trait Tokenizer {
     fn atoms(&self, text: &str) -> Vec<Token>;
 }
 
-/// Convenience free function mirroring Swift's `Tokenizer.atoms(of:)`, using `CharTokenizer`.
+/// Convenience free function mirroring Swift's `Tokenizer.atoms(of:)`, using the production
+/// [`JiebaTokenizer`] (the analyzers default to jieba; pass [`CharTokenizer`] explicitly when a
+/// test needs deterministic char-level atoms).
 pub fn atoms_of(text: &str) -> Vec<Token> {
-    CharTokenizer.atoms(text)
+    JiebaTokenizer.atoms(text)
 }
 
 /// Char-level tokenizer (the pure-Rust `NLTokenizer(.word)` substitute):
@@ -99,6 +107,55 @@ impl Tokenizer for CharTokenizer {
         }
         if let Some((start, w)) = word {
             out.push(Token::new(w, start, idx));
+        }
+        out
+    }
+}
+
+/// jieba-rs-backed word tokenizer — the production `NLTokenizer(.word)` substitute.
+///
+/// CJK is segmented into real words (然后/这个/东西 as single atoms instead of char-split), and
+/// Latin runs come out as words. Whitespace- and punctuation-only tokens are dropped (matching
+/// `NLTokenizer(.word)`). **Offsets are char-based**: jieba-rs advances its `Token.start/end` by
+/// `word.chars().count()`, so they already speak the same char-offset coordinate system as
+/// [`CharTokenizer`] — highlighting / silence maps / `MergedAtom` spans line up directly.
+///
+/// The [`Jieba`] dict load is ~10 ms, so it is memoized in a process-global [`OnceLock`].
+pub struct JiebaTokenizer;
+
+impl JiebaTokenizer {
+    pub const fn new() -> Self {
+        Self
+    }
+
+    fn jieba() -> &'static Jieba {
+        static JIEBA: OnceLock<Jieba> = OnceLock::new();
+        JIEBA.get_or_init(Jieba::new)
+    }
+}
+
+impl Default for JiebaTokenizer {
+    fn default() -> Self {
+        Self
+    }
+}
+
+impl Tokenizer for JiebaTokenizer {
+    fn atoms(&self, text: &str) -> Vec<Token> {
+        let jieba = Self::jieba();
+        // jieba's `Token.start/end` are already CHAR offsets (it advances by
+        // `word.chars().count()`), so they speak the same coordinate system as CharTokenizer —
+        // no byte→char translation needed.
+        let mut out: Vec<Token> = Vec::new();
+        for t in jieba.tokenize(text, TokenizeMode::Default, false) {
+            // Drop whitespace/punctuation-only tokens (CharTokenizer parity).
+            if t.word
+                .chars()
+                .all(|c| c.is_whitespace() || is_punctuation(c))
+            {
+                continue;
+            }
+            out.push(Token::new(t.word, t.start, t.end));
         }
         out
     }
@@ -301,6 +358,41 @@ mod tests {
         // comma at char offset 4 dropped → "我" at offset 5
         assert_eq!(a[3].start_offset, 5);
         assert_eq!(a[3].end_offset, 6);
+    }
+
+    #[test]
+    fn jieba_tokenizer_segments_cjk_into_words_with_char_offsets() {
+        // jieba emits 然后这个 as whole-word atoms (not char-split); punctuation dropped.
+        let a = JiebaTokenizer.atoms("然后这个，东西");
+        let words = texts(&a);
+        assert!(
+            words.contains(&"然后") && words.contains(&"这个") && words.contains(&"东西"),
+            "jieba should segment words: {:?}",
+            words
+        );
+        // Offsets are CHAR-based (then=0..2; 这=2 so 这个=2..4; ， at 4 dropped; 东西=5..7).
+        let ranhou = a.iter().find(|t| t.text == "然后").unwrap();
+        assert_eq!(ranhou.start_offset, 0);
+        assert_eq!(ranhou.end_offset, 2);
+        let dongxi = a.iter().find(|t| t.text == "东西").unwrap();
+        assert_eq!(dongxi.start_offset, 5);
+        assert_eq!(dongxi.end_offset, 7);
+    }
+
+    #[test]
+    fn jieba_tokenizer_drops_punctuation_and_whitespace() {
+        let a = JiebaTokenizer.atoms("so, basically! 好。");
+        for t in &a {
+            assert!(
+                !t.text
+                    .chars()
+                    .all(|c| c.is_whitespace() || is_punctuation(c)),
+                "no pure-punct/ws tokens: {:?}",
+                t
+            );
+        }
+        let words = texts(&a);
+        assert!(words.contains(&"so") && words.contains(&"basically"));
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //! [`crate::tokenizer::CharTokenizer`]) is REASSEMBLED by the trie before being reported. This is
 //! the same atom-never-split / greedy-longest adjacency merge used by the filler matcher.
 
-use crate::tokenizer::{AdjacencyMerger, Token, Tokenizer};
+use crate::tokenizer::{AdjacencyMerger, JiebaTokenizer, Token, Tokenizer};
 
 // ---- Match output (Swift: `VagueMatch`) ----
 
@@ -54,11 +54,12 @@ pub struct VagueWordEngine {
 }
 
 impl VagueWordEngine {
-    /// Build from a vague→precise map using the default [`crate::tokenizer::CharTokenizer`] (P0
-    /// tokenizer; the P1 production tokenizer is `jieba-rs`, swappable via
-    /// [`VagueWordEngine::with_tokenizer`]). (Swift: `init(map:)`.)
+    /// Build from a vague→precise map using the production [`crate::tokenizer::JiebaTokenizer`]
+    /// (the analyzers default to jieba; swap in [`crate::tokenizer::CharTokenizer`] via
+    /// [`VagueWordEngine::with_tokenizer`] when a test needs deterministic char-level atoms).
+    /// (Swift: `init(map:)`.)
     pub fn new(map: Vec<(String, Vec<String>)>) -> Self {
-        let merger = AdjacencyMerger::new_with_char(&map);
+        let merger = AdjacencyMerger::new(&map, &JiebaTokenizer);
         Self { map, merger }
     }
 
@@ -169,8 +170,8 @@ mod tests {
     }
 
     /// Adjacency-merge reassembly in the vague-word context: a multi-char entry reassembles from
-    /// split single-char tokens. Atoms are never split — only whole-atom concatenation matches —
-    /// so the four-char entry 好的方面 is rebuilt from 好/的/方/面 and reported with its payload.
+    /// split word atoms. Under the production jieba tokenizer the entry 好的方面 segments as
+    /// 好/的/方面 (three atoms); the trie rebuilds the span and reports it with its payload.
     /// (Companion to the filler/trie reassembly tests; here exercising [`VagueWordEngine`].)
     #[test]
     fn adjacency_merge_reassembles_split_entry() {
@@ -178,7 +179,8 @@ mod tests {
             "好的方面".to_string(),
             vec!["优势".to_string(), "长处".to_string()],
         )]);
-        // CharTokenizer splits both the entry and the stream char-by-char; the trie rebuilds it.
+        // jieba splits both the entry and the stream the same way (好/的/方面); the trie rebuilds
+        // the concatenation 好的方面 and reports the merged span.
         let atoms = atoms_of("我们要谈好的方面，不谈坏的。");
         let matches = engine.find(&atoms);
         let hit = matches
@@ -189,13 +191,9 @@ mod tests {
             hit.suggestions,
             vec!["优势".to_string(), "长处".to_string()]
         );
-        // Offsets point at the reassembled span (char indices, exclusive end).
-        let start = atoms
-            .windows(4)
-            .position(|w| w.iter().map(|t| t.text.as_str()).collect::<String>() == "好的方面")
-            .unwrap();
-        assert_eq!(hit.start_offset, atoms[start].start_offset);
-        assert_eq!(hit.end_offset, atoms[start + 3].end_offset);
+        // The merged span covers char offsets 4..8 (好 at 4, 面 ends at 8) in the source string.
+        assert_eq!(hit.start_offset, 4);
+        assert_eq!(hit.end_offset, 8);
     }
 
     /// The curated map mirrors the Swift source entry-for-entry (18 entries, source order).
