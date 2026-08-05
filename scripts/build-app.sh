@@ -25,8 +25,15 @@ else
   ARCH_FLAGS=()
   echo "==> swift build -c $CONFIG (arm64 only — 跑 WHISPER_BUILD_INTEL=1 scripts/build-whisper-xcframework.sh 可加 Intel)"
 fi
-swift build -c "$CONFIG" "${ARCH_FLAGS[@]}"
-BIN_PATH="$(swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" --show-bin-path)/FluentSpeechApp"
+# bash 3.2 (macOS default) + `set -u` treats an EMPTY array expansion as unbound, so guard with
+# the element count rather than expanding `"${ARCH_FLAGS[@]}"` unconditionally.
+if ((${#ARCH_FLAGS[@]})); then
+  swift build -c "$CONFIG" "${ARCH_FLAGS[@]}"
+  BIN_PATH="$(swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" --show-bin-path)/FluentSpeechApp"
+else
+  swift build -c "$CONFIG"
+  BIN_PATH="$(swift build -c "$CONFIG" --show-bin-path)/FluentSpeechApp"
+fi
 APP="$ROOT/build/FluentSpeech.app"
 
 echo "==> 组装 .app 包"
@@ -48,7 +55,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSUIElement</key><false/>

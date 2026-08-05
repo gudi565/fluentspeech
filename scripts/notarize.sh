@@ -28,7 +28,7 @@ MODE="${1:-full}"
 : "${SIGN_ID:?需要 SIGN_ID（'Developer ID Application: ...'）}"
 ENT="$ROOT/entitlements/FluentSpeech.entitlements"
 APP="$ROOT/build/FluentSpeech.app"
-VERSION="${APP_VERSION:-0.1.0}"
+VERSION="${APP_VERSION:-0.2.0}"
 
 echo "==> release 构建"
 swift build -c release
