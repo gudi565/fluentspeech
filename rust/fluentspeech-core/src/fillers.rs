@@ -40,10 +40,28 @@ impl FillerSet {
     pub fn default_mandarin() -> Self {
         let discourse = [
             // Mandarin discourse fillers
-            "然后", "就是", "那个", "这个", "对吧", "其实", "基本上", "反正",
-            "就是说", "然后呢", "你怎么说呢", "所以说", "那什么",
+            "然后",
+            "就是",
+            "那个",
+            "这个",
+            "对吧",
+            "其实",
+            "基本上",
+            "反正",
+            "就是说",
+            "然后呢",
+            "你怎么说呢",
+            "所以说",
+            "那什么",
             // code-switching English fillers (NLTokenizer splits these as Latin tokens)
-            "so", "like", "you know", "okay", "right", "basically", "actually", "i mean",
+            "so",
+            "like",
+            "you know",
+            "okay",
+            "right",
+            "basically",
+            "actually",
+            "i mean",
         ];
         let particles = ["啊", "嘛", "呢", "吧", "呃", "嗯"];
         Self {
@@ -55,7 +73,10 @@ impl FillerSet {
     /// Opt-in region variants. Cantonese-influenced; none collide with common compounds.
     /// (Swift: `FillerSet.cantonese`.)
     pub fn cantonese() -> HashSet<String> {
-        ["啦", "咩", "嘞", "咯"].iter().map(|s| s.to_string()).collect()
+        ["啦", "咩", "嘞", "咯"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
     }
 }
 
@@ -311,7 +332,11 @@ mod tests {
         let matcher = FillerMatcher::default();
         let r = matcher.match_segment(&seg("然后我就想说，这个东西其实很好用。"), &HashMap::new());
         let words = words_of(&r.hits);
-        assert!(words.contains("然后"), "然后 should be detected; got {:?}", words);
+        assert!(
+            words.contains("然后"),
+            "然后 should be detected; got {:?}",
+            words
+        );
         assert!(
             words.contains("其实") || words.contains("就是"),
             "expected a discourse filler; got {:?}",
@@ -357,7 +382,10 @@ mod tests {
     #[test]
     fn english_fillers() {
         let matcher = FillerMatcher::default();
-        let r = matcher.match_segment(&seg("so basically I think this is really good."), &HashMap::new());
+        let r = matcher.match_segment(
+            &seg("so basically I think this is really good."),
+            &HashMap::new(),
+        );
         let words = words_of(&r.hits);
         assert!(
             words.contains("so") || words.contains("basically"),
@@ -376,9 +404,7 @@ mod tests {
         }
         let snap = t.snapshot(19_000);
         assert!((snap.total_per_min - 20.0).abs() < 0.001);
-        assert!(
-            (snap.per_word_per_min.get("然后").copied().unwrap_or(0.0) - 20.0).abs() < 0.001,
-        );
+        assert!((snap.per_word_per_min.get("然后").copied().unwrap_or(0.0) - 20.0).abs() < 0.001,);
         // After >60s beyond the last event, all events prune.
         let snap2 = t.snapshot(80_000);
         assert!((snap2.total_per_min - 0.0).abs() < 0.001);
@@ -403,8 +429,14 @@ mod tests {
         let matcher = FillerMatcher::default();
         let r = matcher.match_segment(&seg("好啊然后呢"), &HashMap::new());
         // "然后" is a discourse filler hit; 吧/呢/啊 particles must NOT produce hits.
-        assert!(r.hits.iter().all(|h| h.word != "啊" && h.word != "呢" && h.word != "吧"));
+        assert!(r
+            .hits
+            .iter()
+            .all(|h| h.word != "啊" && h.word != "呢" && h.word != "吧"));
         // But the particle tokens are present and tagged.
-        assert!(r.tokens.iter().any(|t| t.text == "啊" && t.kind == TokenKind::Particle));
+        assert!(r
+            .tokens
+            .iter()
+            .any(|t| t.text == "啊" && t.kind == TokenKind::Particle));
     }
 }

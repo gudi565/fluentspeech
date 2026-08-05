@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 import AppKit
 import FluentSpeechCore
 
@@ -10,6 +11,7 @@ import FluentSpeechCore
 struct HistoryView: View {
     @EnvironmentObject var database: DatabaseStore
     @State private var selected: SessionSummary.ID?
+    @State private var stats: [SessionStat] = []
 
     var body: some View {
         NavigationSplitView {
@@ -22,11 +24,153 @@ struct HistoryView: View {
             if let id = selected {
                 SessionDetailView(sessionId: id).environmentObject(database)
             } else {
-                ContentUnavailableView("选择左侧一个会话", systemImage: "sidebar.left")
+                // Default landing view: the "am I improving?" trend across all past sessions. Drilling
+                // into a specific session (sidebar selection) swaps to SessionDetailView.
+                TrendView(stats: stats)
             }
         }
         .frame(minWidth: 760, minHeight: 480)
-        .task(id: database.ready) { await database.reload() }
+        .task(id: database.ready) {
+            await database.reload()
+            await reloadStats()
+        }
+    }
+
+    private func reloadStats() async {
+        guard let db = database.db else { return }
+        stats = (try? await db.recentSessionStats(limit: 50)) ?? []
+    }
+}
+
+/// The "am I improving?" overview — the history window's default detail content (no session
+/// selected). Two Swift Charts lines: filler rate (/min, lower is better) and total score (0–100,
+/// higher is better). Cross-engine/model sessions are coloured so the reader can spot comparability
+/// breaks (不同模型/引擎的分数不完全可比 — ARCHITECTURE.md §12 risk #9), with a footnote that fires
+/// only when the plotted data actually spans more than one source.
+struct TrendView: View {
+    let stats: [SessionStat]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("趋势").font(.title2.bold())
+                Text("跨会话的填充词频率与总评得分。同一引擎/模型内的纵向对比最有意义。")
+                    .font(.callout).foregroundStyle(.secondary)
+
+                if stats.isEmpty {
+                    ContentUnavailableView("还没有历史数据",
+                                           systemImage: "chart.xyaxis.line",
+                                           description: Text("录制并生成报告后，这里会显示你的进步曲线。"))
+                } else {
+                    fillerRateChart
+                    scoreChart
+                    comparabilityFootnote
+                }
+            }.padding()
+        }
+    }
+
+    // MARK: - Charts
+
+    private var fillerRateChart: some View {
+        let points = ratePoints
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("填充词频率（越低越好）").font(.headline)
+            if points.isEmpty {
+                Text("暂无有效时长的会话。").font(.footnote).foregroundStyle(.tertiary)
+            } else {
+                Chart(points) { p in
+                    LineMark(x: .value("时间", p.date), y: .value("填充词/分钟", p.perMin))
+                        .foregroundStyle(by: .value("来源", p.source))
+                        .interpolationMethod(.catmullRom)
+                    PointMark(x: .value("时间", p.date), y: .value("填充词/分钟", p.perMin))
+                        .foregroundStyle(by: .value("来源", p.source))
+                }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+                        AxisGridLine(); AxisTick()
+                        AxisValueLabel(format: .dateTime.month().day())
+                    }
+                }
+                .frame(height: 200)
+            }
+        }
+    }
+
+    private var scoreChart: some View {
+        let points = scorePoints
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("总评得分（越高越好）").font(.headline)
+            if points.isEmpty {
+                Text("还没有生成过深度报告。").font(.footnote).foregroundStyle(.tertiary)
+            } else {
+                Chart(points) { p in
+                    LineMark(x: .value("时间", p.date), y: .value("总评", p.score))
+                        .foregroundStyle(by: .value("来源", p.source))
+                        .interpolationMethod(.catmullRom)
+                    PointMark(x: .value("时间", p.date), y: .value("总评", p.score))
+                        .foregroundStyle(by: .value("来源", p.source))
+                }
+                .chartYScale(domain: 0 ... 100)
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+                        AxisGridLine(); AxisTick()
+                        AxisValueLabel(format: .dateTime.month().day())
+                    }
+                }
+                .frame(height: 200)
+            }
+        }
+    }
+
+    /// Fires the "不同模型" honesty note only when the history actually mixes sources.
+    private var comparabilityFootnote: some View {
+        let distinct = Set(stats.map { sourceLabel($0) })
+        return HStack(alignment: .top, spacing: 6) {
+            if distinct.count > 1 { Image(systemName: "info.circle").foregroundStyle(.secondary) }
+            Text(distinct.count > 1
+                 ? "图中含多种引擎/模型（\(sortedSources)），跨来源的分数不完全可比，请重点看同一来源内的纵向变化。"
+                 : "所有会话均来自同一引擎/模型（\(sortedSources)），纵向可比。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(8)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var sortedSources: String { Set(stats.map { sourceLabel($0) }).sorted().joined(separator: "、") }
+
+    // MARK: - Plot-point shaping
+
+    private struct RatePoint: Identifiable {
+        let id: Int64; let date: Date; let perMin: Double; let source: String
+    }
+    private struct ScorePoint: Identifiable {
+        let id: Int64; let date: Date; let score: Int; let source: String
+    }
+
+    /// Only sessions that actually recorded something (duration > 0) carry a meaningful rate.
+    private var ratePoints: [RatePoint] {
+        stats.filter { $0.durationSec > 0 }.map {
+            RatePoint(id: $0.startedAt,
+                      date: Date(timeIntervalSince1970: TimeInterval($0.startedAt) / 1000),
+                      perMin: $0.fillerRatePerMin, source: sourceLabel($0))
+        }
+    }
+    /// Only sessions with a saved report carry a score.
+    private var scorePoints: [ScorePoint] {
+        stats.compactMap {
+            guard let score = $0.totalScore else { return nil }
+            return ScorePoint(id: $0.startedAt,
+                              date: Date(timeIntervalSince1970: TimeInterval($0.startedAt) / 1000),
+                              score: score, source: sourceLabel($0))
+        }
+    }
+
+    /// One bucket per engine+model so the legend only splits when something actually differs.
+    private func sourceLabel(_ s: SessionStat) -> String {
+        let engine = s.engineId == "apple" ? "Apple" : "Whisper"
+        if let m = s.modelId, !m.isEmpty { return "\(engine) · \(m)" }
+        return engine
     }
 }
 

@@ -3,6 +3,9 @@
 .swiftpm/
 Package.resolved
 
+# Rust / Cargo build artifacts
+rust/target/
+
 # Xcode
 *.xcodeproj/
 *.xcworkspace/

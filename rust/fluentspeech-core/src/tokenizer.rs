@@ -30,7 +30,11 @@ pub struct Token {
 
 impl Token {
     pub fn new(text: impl Into<String>, start_offset: usize, end_offset: usize) -> Self {
-        Self { text: text.into(), start_offset, end_offset }
+        Self {
+            text: text.into(),
+            start_offset,
+            end_offset,
+        }
     }
 }
 
@@ -54,11 +58,15 @@ pub fn atoms_of(text: &str) -> Vec<Token> {
 pub struct CharTokenizer;
 
 impl CharTokenizer {
-    pub const fn new() -> Self { Self }
+    pub const fn new() -> Self {
+        Self
+    }
 }
 
 impl Default for CharTokenizer {
-    fn default() -> Self { Self }
+    fn default() -> Self {
+        Self
+    }
 }
 
 impl Tokenizer for CharTokenizer {
@@ -102,9 +110,33 @@ fn is_punctuation(c: char) -> bool {
     }
     matches!(
         c,
-        '，' | '。' | '！' | '？' | '、' | '；' | '：' | '“' | '”' | '‘' | '’'
-        | '（' | '）' | '【' | '】' | '《' | '》' | '「' | '」' | '『' | '』'
-        | '…' | '—' | '－' | '·' | '～' | '〈' | '〉'
+        '，' | '。'
+            | '！'
+            | '？'
+            | '、'
+            | '；'
+            | '：'
+            | '“'
+            | '”'
+            | '‘'
+            | '’'
+            | '（'
+            | '）'
+            | '【'
+            | '】'
+            | '《'
+            | '》'
+            | '「'
+            | '」'
+            | '『'
+            | '』'
+            | '…'
+            | '—'
+            | '－'
+            | '·'
+            | '～'
+            | '〈'
+            | '〉'
     )
 }
 
@@ -117,7 +149,10 @@ struct TrieNode<Payload> {
 
 impl<P> TrieNode<P> {
     fn new() -> Self {
-        Self { children: HashMap::new(), payload: None }
+        Self {
+            children: HashMap::new(),
+            payload: None,
+        }
     }
 }
 
@@ -127,7 +162,9 @@ struct TokenTrie<Payload> {
 
 impl<Payload> TokenTrie<Payload> {
     fn new() -> Self {
-        Self { root: TrieNode::new() }
+        Self {
+            root: TrieNode::new(),
+        }
     }
 
     /// Populated only during `insert` (build phase); frozen thereafter → safe to share across
@@ -138,7 +175,10 @@ impl<Payload> TokenTrie<Payload> {
         }
         let mut node = &mut self.root;
         for tk in &tokens {
-            node = node.children.entry(tk.clone()).or_insert_with(TrieNode::new);
+            node = node
+                .children
+                .entry(tk.clone())
+                .or_insert_with(TrieNode::new);
         }
         node.payload = Some(payload);
     }

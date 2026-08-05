@@ -245,6 +245,69 @@ public actor AppDatabase {
         return out
     }
 
+    /// Per-session trend stats for the history "am I improving?" view (HistoryView.TrendView). Returns
+    /// the most recent `limit` sessions, re-sorted oldest → newest so a line chart reads left-to-right.
+    /// Per session: filler-hit COUNT, duration from min/max transcript-segment timestamps (0 if none),
+    /// and total_score light-extracted from the saved report_record JSON (nil if absent). Engine/model
+    /// are included so the chart can flag cross-model sessions per the comparability honesty note
+    /// (ARCHITECTURE.md §12 risk #9 — 不同模型分数不完全可比). Rate math delegates to the pure
+    /// `SessionStats` helper so it has exactly one testable definition.
+    public func recentSessionStats(limit: Int = 50) throws -> [SessionStat] {
+        guard let db else { return [] }
+        var stmt: OpaquePointer?
+        var out: [SessionStat] = []
+        // Inner query: most recent N (DESC). Outer: re-sort ASC for chronological plotting. Correlated
+        // subqueries touch indices idx_fh_session / idx_seg_session so this stays cheap per row.
+        let sql = """
+            SELECT started_at, engine_id, model_id, filler_count, duration_ms, report_json FROM (
+                SELECT s.started_at, s.engine_id, s.model_id,
+                       (SELECT COUNT(*) FROM filler_hit_record f WHERE f.session_id = s.id) AS filler_count,
+                       COALESCE((SELECT MAX(t.end_ms) - MIN(t.start_ms)
+                                   FROM transcript_segment_record t WHERE t.session_id = s.id), 0) AS duration_ms,
+                       (SELECT r.json FROM report_record r WHERE r.session_id = s.id) AS report_json
+                FROM session_record s
+                ORDER BY s.started_at DESC
+                LIMIT ?
+            ) ORDER BY started_at ASC;
+            """
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            sqlite3_bind_int64(stmt, 1, Int64(limit))
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let startedAt = sqlite3_column_int64(stmt, 0)
+                let engine = textCol(stmt, 1) ?? ""
+                let model = textCol(stmt, 2)
+                let fillerCount = Int(sqlite3_column_int64(stmt, 3))
+                let durationMs = sqlite3_column_int64(stmt, 4)
+                let reportJSON = textCol(stmt, 5)
+                let durationSec = Double(durationMs) / 1000.0
+                let rate = SessionStats.fillerRatePerMin(count: fillerCount, durationSec: durationSec)
+                out.append(SessionStat(startedAt: startedAt, fillerCount: fillerCount,
+                                       durationSec: durationSec, fillerRatePerMin: rate,
+                                       totalScore: Self.extractTotalScore(reportJSON),
+                                       engineId: engine, modelId: model))
+            }
+        }
+        sqlite3_finalize(stmt)
+        return out
+    }
+
+    /// Light scan for `"total_score":<int>` in the report JSON — avoids a full Codable decode per row
+    /// (the trend line needs only this one number). nil when there is no report, no key, or the value
+    /// isn't an integer. Tolerates optional whitespace around the colon.
+    nonisolated private static func extractTotalScore(_ json: String?) -> Int? {
+        guard let json, !json.isEmpty else { return nil }
+        guard let keyRange = json.range(of: "\"total_score\"") else { return nil }
+        var rest = json[keyRange.upperBound...]
+        guard let colon = rest.firstIndex(of: ":") else { return nil }
+        rest = rest[rest.index(after: colon)...]
+        while let first = rest.first, first.isWhitespace { rest = rest.dropFirst() }   // skip space
+        var digits = ""
+        if rest.first == "-" { digits.append("-"); rest = rest.dropFirst() }
+        while let first = rest.first, first.isNumber { digits.append(first); rest = rest.dropFirst() }
+        guard !digits.isEmpty, digits != "-" else { return nil }
+        return Int(digits)
+    }
+
     // MARK: - Segment flush (crash-safe, single transaction)
 
     public func flushSegment(_ segment: TranscriptSegment, fillerHits: [FillerHit], triggers: [RuleTrigger], replacements: [WordReplacement], claim: SessionClaim?) throws {

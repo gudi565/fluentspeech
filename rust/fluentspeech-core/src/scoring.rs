@@ -9,7 +9,7 @@
 pub struct LocalStats {
     pub duration_sec: f64,
     pub char_count: usize,
-    pub word_count: usize,           // tokenizer atom count (jieba-rs in the full port)
+    pub word_count: usize, // tokenizer atom count (jieba-rs in the full port)
     pub filler_count: usize,
     pub repetition_count: usize,
     pub vague_word_count: usize,
@@ -123,8 +123,9 @@ impl Scoring {
         let repetition_penalty = Self::clamp01(s.repetition_count as f64 / 10.0);
         let vague_denom = (s.word_count as f64).max(1.0);
         let vague_penalty = Self::clamp01(s.vague_word_count as f64 / vague_denom / 0.15);
-        let pace_penalty =
-            Self::clamp01((Self::chars_per_min(s) - Self::IDEAL_CHARS_PER_MIN).abs() / Self::IDEAL_CHARS_PER_MIN);
+        let pace_penalty = Self::clamp01(
+            (Self::chars_per_min(s) - Self::IDEAL_CHARS_PER_MIN).abs() / Self::IDEAL_CHARS_PER_MIN,
+        );
         let variance_penalty = Self::clamp01(s.sentence_length_std / 20.0);
 
         let clarity = 1.0 - vague_penalty;
@@ -167,10 +168,14 @@ pub fn sentence_length_stddev(lens: &[usize]) -> f64 {
     }
     let n = lens.len() as f64;
     let mean = lens.iter().map(|&x| x as f64).sum::<f64>() / n;
-    let variance = lens.iter().map(|&x| {
-        let d = x as f64 - mean;
-        d * d
-    }).sum::<f64>() / n;
+    let variance = lens
+        .iter()
+        .map(|&x| {
+            let d = x as f64 - mean;
+            d * d
+        })
+        .sum::<f64>()
+        / n;
     variance.sqrt()
 }
 
@@ -215,6 +220,9 @@ mod tests {
     /// Pure-math stddev sanity: [2,4,4,4,5,5,7,9] → mean 5, variance 4, stddev 2.
     #[test]
     fn stddev_matches_manual() {
-        assert!(approx(sentence_length_stddev(&[2, 4, 4, 4, 5, 5, 7, 9]), 2.0));
+        assert!(approx(
+            sentence_length_stddev(&[2, 4, 4, 4, 5, 5, 7, 9]),
+            2.0
+        ));
     }
 }

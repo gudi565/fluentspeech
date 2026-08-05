@@ -24,8 +24,18 @@ pub struct VagueMatch {
 }
 
 impl VagueMatch {
-    pub fn new(text: impl Into<String>, start_offset: usize, end_offset: usize, suggestions: Vec<String>) -> Self {
-        Self { text: text.into(), start_offset, end_offset, suggestions }
+    pub fn new(
+        text: impl Into<String>,
+        start_offset: usize,
+        end_offset: usize,
+        suggestions: Vec<String>,
+    ) -> Self {
+        Self {
+            text: text.into(),
+            start_offset,
+            end_offset,
+            suggestions,
+        }
     }
 }
 
@@ -55,7 +65,10 @@ impl VagueWordEngine {
     /// Build with an arbitrary [`Tokenizer`]. The SAME tokenizer is used to tokenize each lexicon
     /// entry as will be used on the live stream, so stream/entry tokenization agrees (this is the
     /// `AdjacencyMerger` contract).
-    pub fn with_tokenizer<T: Tokenizer + ?Sized>(map: Vec<(String, Vec<String>)>, tokenizer: &T) -> Self {
+    pub fn with_tokenizer<T: Tokenizer + ?Sized>(
+        map: Vec<(String, Vec<String>)>,
+        tokenizer: &T,
+    ) -> Self {
         let merger = AdjacencyMerger::new(&map, tokenizer);
         Self { map, merger }
     }
@@ -129,8 +142,14 @@ mod tests {
     #[test]
     fn vague_word_suggestions() {
         let engine = VagueWordEngine::new(vec![
-            ("厉害".to_string(), vec!["强大".to_string(), "高效".to_string()]),
-            ("普通".to_string(), vec!["常规".to_string(), "传统".to_string()]),
+            (
+                "厉害".to_string(),
+                vec!["强大".to_string(), "高效".to_string()],
+            ),
+            (
+                "普通".to_string(),
+                vec!["常规".to_string(), "传统".to_string()],
+            ),
         ]);
         let atoms = atoms_of("这个产品很厉害，但设计很普通。");
         let matches = engine.find(&atoms);
@@ -138,7 +157,10 @@ mod tests {
         assert!(originals.contains(&"厉害"), "got {:?}", originals);
         assert!(originals.contains(&"普通"), "got {:?}", originals);
         // 普通 → [常规, 传统]; 常规 must be among the suggestions.
-        let putong = matches.iter().find(|m| m.text == "普通").expect("普通 matched");
+        let putong = matches
+            .iter()
+            .find(|m| m.text == "普通")
+            .expect("普通 matched");
         assert!(
             putong.suggestions.contains(&"常规".to_string()),
             "got {:?}",
@@ -163,7 +185,10 @@ mod tests {
             .iter()
             .find(|m| m.text == "好的方面")
             .expect("好的方面 should reassemble from split tokens");
-        assert_eq!(hit.suggestions, vec!["优势".to_string(), "长处".to_string()]);
+        assert_eq!(
+            hit.suggestions,
+            vec!["优势".to_string(), "长处".to_string()]
+        );
         // Offsets point at the reassembled span (char indices, exclusive end).
         let start = atoms
             .windows(4)

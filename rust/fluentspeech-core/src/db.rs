@@ -284,16 +284,10 @@ pub trait Database {
 
     /// SELECT segments for a session, ordered by `seq ASC` (Swift `loadSegments`).
     /// `emotion_tags_json` is not loaded by the Swift original (returns `nil`).
-    fn load_segments(
-        &mut self,
-        session_id: &str,
-    ) -> Result<Vec<TranscriptSegmentRecord>, DbError>;
+    fn load_segments(&mut self, session_id: &str) -> Result<Vec<TranscriptSegmentRecord>, DbError>;
 
     /// SELECT filler hits for a session (Swift `loadFillerHits`).
-    fn load_filler_hits(
-        &mut self,
-        session_id: &str,
-    ) -> Result<Vec<FillerHitRecord>, DbError>;
+    fn load_filler_hits(&mut self, session_id: &str) -> Result<Vec<FillerHitRecord>, DbError>;
 
     /// SELECT COUNT(*) of triggers for `(session_id, rule)` (Swift `countTriggers`).
     fn count_triggers(&mut self, rule: &str, session_id: &str) -> Result<i64, DbError>;
@@ -599,7 +593,11 @@ mod tests {
     #[test]
     fn schema_has_no_superfluous_padding() {
         assert!(SCHEMA.starts_with("CREATE TABLE IF NOT EXISTS session_record"));
-        assert!(SCHEMA.ends_with("    generated_at INTEGER\n);"), "SCHEMA tail = {:#?}", &SCHEMA[SCHEMA.len().saturating_sub(40)..]);
+        assert!(
+            SCHEMA.ends_with("    generated_at INTEGER\n);"),
+            "SCHEMA tail = {:#?}",
+            &SCHEMA[SCHEMA.len().saturating_sub(40)..]
+        );
         assert!(!SCHEMA.starts_with('\n'));
         assert!(!SCHEMA.ends_with('\n'));
     }
@@ -678,7 +676,9 @@ mod tests {
     #[test]
     fn db_error_is_std_error() {
         let e = DbError::NoBackend;
-        fn takes_err(e: &dyn std::error::Error) -> String { e.to_string() }
+        fn takes_err(e: &dyn std::error::Error) -> String {
+            e.to_string()
+        }
         let msg = takes_err(&e);
         assert!(msg.contains("rusqlite"), "got: {msg}");
         assert!(msg.contains("crates.io"), "got: {msg}");

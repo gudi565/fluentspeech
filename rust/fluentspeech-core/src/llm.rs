@@ -109,8 +109,12 @@ impl ProviderKind {
     /// DeepSeek/Ollama: local or PRC-reachable; OpenAI/Anthropic: US-hosted. Drives the egress notice.
     pub fn jurisdiction_note(self) -> &'static str {
         match self {
-            ProviderKind::Deepseek | ProviderKind::Ollama | ProviderKind::Custom => "本地或中国大陆",
-            ProviderKind::Openai | ProviderKind::Anthropic | ProviderKind::Openrouter => "美国/海外",
+            ProviderKind::Deepseek | ProviderKind::Ollama | ProviderKind::Custom => {
+                "本地或中国大陆"
+            }
+            ProviderKind::Openai | ProviderKind::Anthropic | ProviderKind::Openrouter => {
+                "美国/海外"
+            }
         }
     }
 }
@@ -159,8 +163,8 @@ impl ProviderConfig {
 pub struct StructuredRequest {
     pub system_prompt: String,
     pub user_message: String,
-    pub schema_json: String,   // JSON-encoded JSON Schema (the object schema)
-    pub schema_name: String,   // "realtime_result" | "report"
+    pub schema_json: String, // JSON-encoded JSON Schema (the object schema)
+    pub schema_name: String, // "realtime_result" | "report"
     pub temperature: f64,
     pub max_tokens: usize,
 }
@@ -187,7 +191,8 @@ impl StructuredRequest {
     /// Tier-2 copy (ARCHITECTURE.md §6.3): append an explicit "only valid JSON" instruction and
     /// raise the token budget by 1024.
     pub fn nudged(&self) -> StructuredRequest {
-        let extra = "\n\n[重要] 必须只返回符合 schema 的合法 JSON 对象，不要包含任何解释或代码围栏。";
+        let extra =
+            "\n\n[重要] 必须只返回符合 schema 的合法 JSON 对象，不要包含任何解释或代码围栏。";
         StructuredRequest {
             system_prompt: format!("{}{}", self.system_prompt, extra),
             user_message: self.user_message.clone(),
@@ -239,7 +244,12 @@ pub enum Json {
 
 impl Json {
     pub fn obj(pairs: &[(&str, Json)]) -> Json {
-        Json::Obj(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+        Json::Obj(
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect(),
+        )
     }
     pub fn arr(items: &[Json]) -> Json {
         Json::Arr(items.to_vec())
@@ -451,7 +461,8 @@ fn parse_string(b: &[u8], i: &mut usize) -> Result<String, String> {
                     if *i + 4 >= b.len() {
                         return Err("bad \\u escape".into());
                     }
-                    let hex = std::str::from_utf8(&b[*i + 1..*i + 5]).map_err(|_| "bad \\u utf8")?;
+                    let hex =
+                        std::str::from_utf8(&b[*i + 1..*i + 5]).map_err(|_| "bad \\u utf8")?;
                     let n = u32::from_str_radix(hex, 16).map_err(|_| "bad \\u hex")?;
                     if let Some(ch) = char::from_u32(n) {
                         s.push(ch);
@@ -603,10 +614,7 @@ impl OpenAICompatAdapter {
                         ("role", Json::s("system")),
                         ("content", Json::s(request.system_prompt.clone())),
                     ]),
-                    Json::obj(&[
-                        ("role", Json::s("user")),
-                        ("content", Json::s(inlined)),
-                    ]),
+                    Json::obj(&[("role", Json::s("user")), ("content", Json::s(inlined))]),
                 ]),
             ),
             ("temperature", Json::F64(request.temperature)),
@@ -656,7 +664,10 @@ impl AnthropicAdapter {
                 Json::arr(&[Json::obj(&[
                     ("type", Json::s("text")),
                     ("text", Json::s(request.system_prompt.clone())),
-                    ("cache_control", Json::obj(&[("type", Json::s("ephemeral"))])),
+                    (
+                        "cache_control",
+                        Json::obj(&[("type", Json::s("ephemeral"))]),
+                    ),
                 ])]),
             ),
             (
@@ -713,7 +724,9 @@ pub fn extract_structured_openai(body: &str) -> Result<String, LlmError> {
         i += 1;
     }
     if i >= b.len() || b[i] != b'"' {
-        return Err(LlmError::InvalidResponse("content is not a JSON string".into()));
+        return Err(LlmError::InvalidResponse(
+            "content is not a JSON string".into(),
+        ));
     }
     i += 1; // opening quote
     let mut out = String::new();
@@ -760,7 +773,9 @@ pub fn extract_structured_openai(body: &str) -> Result<String, LlmError> {
             i += len;
         }
     }
-    Err(LlmError::InvalidResponse("unterminated content string".into()))
+    Err(LlmError::InvalidResponse(
+        "unterminated content string".into(),
+    ))
 }
 
 /// Anthropic: pull the `input` object from `content[].input` (the tool_use block). Returns the
@@ -774,7 +789,9 @@ pub fn extract_structured_anthropic(body: &str) -> Result<String, LlmError> {
         i += 1;
     }
     if i >= b.len() || b[i] != b'{' {
-        return Err(LlmError::InvalidResponse("input is not a JSON object".into()));
+        return Err(LlmError::InvalidResponse(
+            "input is not a JSON object".into(),
+        ));
     }
     let start = i;
     let mut depth: i32 = 0;
@@ -802,7 +819,9 @@ pub fn extract_structured_anthropic(body: &str) -> Result<String, LlmError> {
         }
         i += 1;
     }
-    Err(LlmError::InvalidResponse("unterminated input object".into()))
+    Err(LlmError::InvalidResponse(
+        "unterminated input object".into(),
+    ))
 }
 
 // ===========================================================================
@@ -812,8 +831,12 @@ pub fn extract_structured_anthropic(body: &str) -> Result<String, LlmError> {
 pub struct SecretScrubber;
 
 impl SecretScrubber {
-    const SENSITIVE: &'static [&'static str] =
-        &["authorization", "x-api-key", "proxy-authorization", "cookie"];
+    const SENSITIVE: &'static [&'static str] = &[
+        "authorization",
+        "x-api-key",
+        "proxy-authorization",
+        "cookie",
+    ];
 
     fn is_sensitive(name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
@@ -824,7 +847,7 @@ impl SecretScrubber {
     pub fn redacted(req: &HttpRequest) -> String {
         let mut dump = format!("{} {}\n", req.method, req.url);
         let mut headers = req.headers.clone();
-        headers.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+        headers.sort_by_key(|a| a.0.to_ascii_lowercase());
         for (k, v) in &headers {
             let value = if Self::is_sensitive(k) {
                 "<redacted>"
@@ -890,7 +913,8 @@ fn try_json_object(
     api_key: &str,
     transport: &dyn HttpTransport,
 ) -> Result<String, LlmError> {
-    let req = OpenAICompatAdapter::new(config.clone()).build_json_object_request(request, api_key)?;
+    let req =
+        OpenAICompatAdapter::new(config.clone()).build_json_object_request(request, api_key)?;
     let (status, body) = transport.send(req)?;
     if !(200..300).contains(&status) {
         return Err(LlmError::Http {
@@ -946,7 +970,10 @@ mod tests {
         let req = StructuredRequest::new("sys", "u", schema(), "realtime_result", 0.0, 2048);
         let http = adapter.build_request(&req, "sk-test-secret-123").unwrap();
 
-        assert_eq!(http.header("Authorization").unwrap(), "Bearer sk-test-secret-123");
+        assert_eq!(
+            http.header("Authorization").unwrap(),
+            "Bearer sk-test-secret-123"
+        );
         assert_eq!(http.header("Content-Type").unwrap(), "application/json");
         assert_eq!(http.method, "POST");
         assert!(http.body.contains("response_format"));
@@ -1029,7 +1056,10 @@ mod tests {
             Json::Null,
         ]);
         let s = j.to_string();
-        assert!(s.contains("\"k\":\"a\\\"b\\nc\""), "quotes/newlines must be escaped");
+        assert!(
+            s.contains("\"k\":\"a\\\"b\\nc\""),
+            "quotes/newlines must be escaped"
+        );
         assert!(s.contains("\"n\":3"));
         assert!(s.contains("\"f\":0.5"));
         assert!(s.contains("true"));

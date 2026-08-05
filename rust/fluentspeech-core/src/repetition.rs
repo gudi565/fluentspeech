@@ -178,7 +178,7 @@ impl TextDistance {
         (0x4E00..=0x9FFF).contains(&v)      // CJK Unified Ideographs
             || (0x3400..=0x4DBF).contains(&v)  // CJK Extension A
             || (0x20000..=0x2A6DF).contains(&v)// Extension B
-            || (0xF900..=0xFAFF).contains(&v)  // Compatibility Ideographs
+            || (0xF900..=0xFAFF).contains(&v) // Compatibility Ideographs
     }
 
     /// Similarity in `[0.0, 1.0]` (1.0 = identical) over normalized strings.
@@ -211,9 +211,7 @@ impl TextDistance {
             curr[0] = i;
             for j in 1..=n {
                 let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
-                curr[j] = (prev[j] + 1)
-                    .min(curr[j - 1] + 1)
-                    .min(prev[j - 1] + cost);
+                curr[j] = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
             }
             std::mem::swap(&mut prev, &mut curr);
         }
@@ -326,7 +324,11 @@ impl Default for RepetitionDetector {
 }
 
 impl RepetitionDetector {
-    pub fn new(min_content_tokens: usize, hamming_threshold: usize, levenshtein_confirm: f64) -> Self {
+    pub fn new(
+        min_content_tokens: usize,
+        hamming_threshold: usize,
+        levenshtein_confirm: f64,
+    ) -> Self {
         Self {
             min_content_tokens,
             hamming_threshold,
@@ -389,16 +391,13 @@ mod tests {
     #[test]
     fn levenshtein_similarity() {
         assert!(
-            (TextDistance::similarity("我觉得这个产品很好用", "我觉得这个产品很好用") - 1.0).abs() < 0.001
+            (TextDistance::similarity("我觉得这个产品很好用", "我觉得这个产品很好用") - 1.0).abs()
+                < 0.001
         );
         // One-codepoint difference at the tail → similarity ≈ 10/11 ≈ 0.909 > 0.85.
-        assert!(
-            TextDistance::similarity("我觉得这个产品很好用", "我觉得这个产品很好吃") > 0.85
-        );
+        assert!(TextDistance::similarity("我觉得这个产品很好用", "我觉得这个产品很好吃") > 0.85);
         // Punctuation must not affect similarity.
-        assert!(
-            (TextDistance::similarity("很好，很好。", "很好很好") - 1.0).abs() < 0.001
-        );
+        assert!((TextDistance::similarity("很好，很好。", "很好很好") - 1.0).abs() < 0.001);
     }
 
     /// Mirror of `testRepetitionFiresOnIdenticalSentence`.
@@ -408,7 +407,16 @@ mod tests {
         let segment_id = "segment-1";
         let detector = RepetitionDetector::default();
         let mut ring = SentenceRing::new();
-        let content = toks(&["我", "觉得", "这个", "产品", "真的", "很好用", "值得", "购买"]);
+        let content = toks(&[
+            "我",
+            "觉得",
+            "这个",
+            "产品",
+            "真的",
+            "很好用",
+            "值得",
+            "购买",
+        ]);
         let hash = Simhash64::hash(&content);
         let sentence = "我觉得这个产品真的很好用，值得购买。";
         ring.push(hash, segment_id, sentence);
@@ -431,13 +439,24 @@ mod tests {
     fn repetition_does_not_fire_on_distinct_sentences() {
         let detector = RepetitionDetector::default();
         let mut ring = SentenceRing::new();
-        let c1 = toks(&["今天", "天气", "非常", "不错", "适合", "出门", "散步", "放松"]);
+        let c1 = toks(&[
+            "今天", "天气", "非常", "不错", "适合", "出门", "散步", "放松",
+        ]);
         ring.push(
             Simhash64::hash(&c1),
             "seg-1",
             "今天天气非常不错，适合出门散步放松。",
         );
-        let c2 = toks(&["表达", "训练", "系统", "可以", "实时", "反馈", "口头禅", "问题"]);
+        let c2 = toks(&[
+            "表达",
+            "训练",
+            "系统",
+            "可以",
+            "实时",
+            "反馈",
+            "口头禅",
+            "问题",
+        ]);
         let trigger = detector.evaluate(
             "表达训练系统可以实时反馈口头禅问题。",
             &c2,
