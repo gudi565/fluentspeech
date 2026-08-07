@@ -1,0 +1,17 @@
+[package]
+name = "fluentspeech-whisper"
+version = "0.1.0"
+edition = "2021"
+description = "whisper-rs inference wrapper (Tauri P2b; mirrors Swift CWhisperBackend)"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "transcribe"
+path = "src/bin/transcribe.rs"
+
+[dependencies]
+whisper-rs = { version = "0.14", features = ["metal"] }
+anyhow = "1"
+hound = "3"
