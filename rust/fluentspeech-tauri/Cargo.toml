@@ -1,0 +1,25 @@
+[package]
+name = "fluentspeech-tauri"
+version = "0.1.0"
+edition = "2021"
+description = "Tauri 2 cross-platform GUI for 流畅对话 (Windows + macOS)"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Path deps to the Rust core + pipeline (NOT a workspace member — standalone so workspace tests stay fast)
+fluentspeech-core = { path = "../fluentspeech-core" }
+fluentspeech-pipeline = { path = "../fluentspeech-pipeline" }
+
+# STANDALONE: NOT a workspace member. Build separately:
+#   cargo tauri dev     # dev (hot-reload webview)
+#   cargo tauri build   # production (produces .app/.dmg on Mac, .exe/.msi on Windows)
+# Or without tauri-cli: cargo build (compiles the Rust binary; no app bundle)
+
+# Makes this a standalone workspace root (NOT part of the parent rust/ workspace) so
+# `cargo test --workspace` in the parent stays fast (doesn't compile the heavy tauri crate).
+[workspace]

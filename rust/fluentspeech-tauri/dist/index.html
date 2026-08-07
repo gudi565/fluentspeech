@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>流畅对话</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+           background: #1a1a2e; color: #eee; display: flex; flex-direction: column; height: 100vh; }
+    .toolbar { padding: 12px 20px; background: #16213e; display: flex; align-items: center; gap: 12px; }
+    button { padding: 8px 20px; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 600; }
+    .btn-record { background: #e94560; color: #fff; }
+    .btn-record:disabled { opacity: 0.4; cursor: default; }
+    .status { color: #8a8a9a; font-size: 13px; }
+    .main { display: flex; flex: 1; overflow: hidden; }
+    .pane { flex: 1; padding: 16px; overflow-y: auto; border-right: 1px solid #16213e; }
+    .pane:last-child { border-right: none; }
+    .pane-title { font-size: 13px; color: #8a8a9a; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 1px; }
+    .caption { font-size: 16px; line-height: 1.8; }
+    .filler { color: #e94560; font-weight: 700; }
+    .vague { text-decoration: underline; text-decoration-color: #f5a623; }
+    .tile { background: #16213e; border-radius: 10px; padding: 14px; margin-bottom: 10px; }
+    .tile-label { font-size: 12px; color: #8a8a9a; margin-bottom: 4px; }
+    .tile-value { font-size: 24px; font-weight: 700; }
+    .summary { white-space: pre-wrap; font-size: 14px; line-height: 1.7; color: #ccc; }
+    .rtf { color: #f5a623; font-size: 12px; margin-top: 6px; }
+    .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid #8a8a9a;
+               border-top-color: #e94560; border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button class="btn-record" id="btnRecord" onclick="toggleRecord()">录制 10 秒</button>
+    <span class="status" id="status">就绪</span>
+  </div>
+  <div class="main">
+    <div class="pane">
+      <div class="pane-title">实时字幕</div>
+      <div class="caption" id="caption">点击「录制 10 秒」开始。说话结束后自动转写并分析。</div>
+    </div>
+    <div class="pane" style="flex: 0.5;">
+      <div class="pane-title">表达分析</div>
+      <div id="analysis">
+        <div class="tile"><div class="tile-label">填充词</div><div class="tile-value" id="fillerCount">—</div></div>
+        <div class="tile"><div class="tile-label">模糊词</div><div class="tile-value" id="vagueCount">—</div></div>
+      </div>
+    </div>
+    <div class="pane" style="flex: 0.6;">
+      <div class="pane-title">详细结果</div>
+      <div class="summary" id="summary"></div>
+    </div>
+  </div>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+    let recording = false;
+
+    async function toggleRecord() {
+      if (recording) return;
+      recording = true;
+      const btn = document.getElementById('btnRecord');
+      const status = document.getElementById('status');
+      btn.disabled = true;
+      btn.textContent = '录制中…';
+      status.innerHTML = '<span class="spinner"></span> 正在录制 + 转写（可能需 20-30 秒）';
+
+      try {
+        const result = await invoke('record_and_analyze', { seconds: 10.0 });
+        displayResult(result);
+        status.textContent = `完成（RTF ${result.rtf.toFixed(2)}）`;
+      } catch (e) {
+        status.textContent = `错误：${e}`;
+        console.error(e);
+      } finally {
+        recording = false;
+        btn.disabled = false;
+        btn.textContent = '录制 10 秒';
+      }
+    }
+
+    function displayResult(r) {
+      // Caption
+      document.getElementById('caption').textContent = r.text;
+      // Analysis tiles
+      document.getElementById('fillerCount').textContent = r.filler_hits.length;
+      document.getElementById('vagueCount').textContent = r.vague_matches.length;
+      // Summary
+      const lines = [
+        `转录：${r.text}`,
+        '',
+        `填充词（${r.filler_hits.length}）：${r.filler_hits.map(h => h.word).join('、') || '无'}`,
+        `模糊词（${r.vague_matches.length}）：${r.vague_matches.map(m => `${m.text}→${m.suggestions.join('/')}`).join('；') || '无'}`,
+        '',
+        `RTF：${r.rtf.toFixed(2)}（<1 = 快于实时）`,
+      ];
+      document.getElementById('summary').textContent = lines.join('\n');
+    }
+  </script>
+</body>
+</html>
