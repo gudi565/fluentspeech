@@ -36,14 +36,28 @@ use rubato::Resampler;
 pub const TARGET_SAMPLE_RATE: u32 = 16_000;
 
 /// Capture from the default input device for `seconds` and write a 16-bit PCM WAV
-/// (16 kHz mono) to `out_path`. Returns the count of mic frames dropped to ring
-/// overflow (0 in the healthy case) via the `Result`'s log path; the primary return
-/// signals success/failure.
+/// (16 kHz mono) to `out_path`.
+///
+/// Thin wrapper around [`capture_samples`] + [`write_wav`]: the capture/resample
+/// logic lives in [`capture_samples`] so the P2c pipeline can consume raw samples
+/// directly in memory without touching the filesystem.
 ///
 /// Build is Mac-first (cpal CoreAudio) but the same code runs on Windows (WASAPI)
 /// and Linux (ALSA) without `#[cfg]` — the whole point of choosing cpal.
 #[allow(clippy::missing_errors_doc)]
 pub fn capture_to_wav(seconds: f64, out_path: &str) -> anyhow::Result<()> {
+    let output = capture_samples(seconds)?;
+    write_wav(out_path, &output, TARGET_SAMPLE_RATE)
+}
+
+/// Capture from the default input device for `seconds` and return the raw
+/// 16 kHz mono f32 sample stream, WITHOUT writing a file. This is the entry point
+/// the P2c pipeline uses so whisper gets samples directly in memory.
+///
+/// All capture logging (drop count, captured-frame count) is emitted to stderr —
+/// mirrors the Swift `AudioPipeline` diagnostic logging.
+#[allow(clippy::missing_errors_doc)]
+pub fn capture_samples(seconds: f64) -> anyhow::Result<Vec<f32>> {
     let host = cpal::default_host();
     let device = host
         .default_input_device()
@@ -124,8 +138,7 @@ pub fn capture_to_wav(seconds: f64, out_path: &str) -> anyhow::Result<()> {
         output.len() as f64 / f64::from(TARGET_SAMPLE_RATE)
     );
 
-    write_wav(out_path, &output, TARGET_SAMPLE_RATE)?;
-    Ok(())
+    Ok(output)
 }
 
 /// RT-safe producer: downmix `data` (any cpal sample format) to mono f32 and push

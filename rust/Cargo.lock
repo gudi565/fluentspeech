@@ -368,6 +368,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluentspeech-pipeline"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fluentspeech-audio",
+ "fluentspeech-core",
+ "fluentspeech-whisper",
+]
+
+[[package]]
 name = "fluentspeech-whisper"
 version = "0.1.0"
 dependencies = [

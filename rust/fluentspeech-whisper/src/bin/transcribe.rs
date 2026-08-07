@@ -11,7 +11,9 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
         eprintln!("usage: transcribe <wav> [model_path]");
-        eprintln!("  default model: ~/Library/Application Support/FluentSpeech/models/ggml-small.bin");
+        eprintln!(
+            "  default model: ~/Library/Application Support/FluentSpeech/models/ggml-small.bin"
+        );
         std::process::exit(2);
     }
     let wav_path = &args[1];
@@ -32,7 +34,11 @@ fn main() -> anyhow::Result<()> {
         .filter_map(|s| s.ok())
         .map(|s| s as f32 / 32768.0)
         .collect();
-    eprintln!("[whisper] {} samples ({:.1}s)", samples.len(), samples.len() as f64 / 16000.0);
+    eprintln!(
+        "[whisper] {} samples ({:.1}s)",
+        samples.len(),
+        samples.len() as f64 / 16000.0
+    );
 
     if samples.is_empty() {
         anyhow::bail!("WAV has no samples");
@@ -44,9 +50,6 @@ fn main() -> anyhow::Result<()> {
 
     let cleaned = fluentspeech_whisper::rejoin_acronyms(&result.text);
     println!("{cleaned}");
-    eprintln!(
-        "[whisper] RTF={:.2} (<1 faster than realtime)",
-        result.rtf
-    );
+    eprintln!("[whisper] RTF={:.2} (<1 faster than realtime)", result.rtf);
     Ok(())
 }

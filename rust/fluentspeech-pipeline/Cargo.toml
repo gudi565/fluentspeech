@@ -1,0 +1,18 @@
+[package]
+name = "fluentspeech-pipeline"
+version = "0.1.0"
+edition = "2021"
+description = "End-to-end pipeline: capture → whisper → analysis (Tauri P2c)"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "pipeline"
+path = "src/bin/pipeline.rs"
+
+[dependencies]
+fluentspeech-audio = { path = "../fluentspeech-audio" }
+fluentspeech-whisper = { path = "../fluentspeech-whisper" }
+fluentspeech-core = { path = "../fluentspeech-core" }
+anyhow = "1"

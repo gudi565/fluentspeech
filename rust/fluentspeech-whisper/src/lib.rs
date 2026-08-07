@@ -7,9 +7,7 @@
 
 use anyhow::{anyhow, Result};
 use std::time::Instant;
-use whisper_rs::{
-    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters,
-};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 /// The rich initial prompt mirroring Swift `CWhisperBackend.decode` — simplified-Chinese bias +
 /// discourse filler tokens + 汉字 number forms (anti-digit verbalization) + English tech terms
