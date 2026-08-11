@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>流畅对话 · 表达训练</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#0f0f1a;color:#e0e0e8;display:flex;flex-direction:column;height:100vh;overflow:hidden}
+header{padding:14px 24px;background:#16213e;display:flex;align-items:center;gap:16px;border-bottom:1px solid #1a1a2e}
+.logo{font-size:18px;font-weight:700;color:#7c5cff}
+.status{font-size:13px;color:#8a8a9a;flex:1}
+button{padding:8px 20px;border:none;border-radius:8px;cursor:pointer;font-size:14px;font-weight:600;transition:all .2s}
+.btn-rec{background:#e94560;color:#fff}
+.btn-rec:hover{background:#ff5a75}
+.btn-rec:disabled{opacity:.4;cursor:default}
+.btn-upload{background:#1a1a2e;color:#7c5cff;border:1px solid #2a2a3e}
+.btn-upload:hover{border-color:#7c5cff}
+.btn-model{background:transparent;color:#8a8a9a;font-size:12px;border:1px solid #2a2a3e}
+.btn-model:hover{color:#7c5cff}
+.main{display:flex;flex:1;overflow:hidden}
+.pane{flex:1;padding:20px;overflow-y:auto;border-right:1px solid #1a1a2e}
+.pane:last-child{border-right:none;flex:0.7}
+.pane-title{font-size:12px;color:#8a8a9a;margin-bottom:12px;text-transform:uppercase;letter-spacing:1px}
+.caption{font-size:17px;line-height:2}
+.filler{color:#e94560;font-weight:700}
+.particle{color:#8a8a9a}
+.vague{text-decoration:underline;text-decoration-color:#f5a623;text-decoration-thickness:2px}
+.tile{background:#16213e;border-radius:10px;padding:14px 16px;margin-bottom:10px}
+.tile-label{font-size:11px;color:#8a8a9a;margin-bottom:4px}
+.tile-value{font-size:22px;font-weight:700}
+.tile-sub{font-size:12px;color:#8a8a9a;margin-top:2px}
+.score-bar{height:8px;border-radius:4px;background:#2a2a3e;margin-top:4px;overflow:hidden}
+.score-fill{height:100%;border-radius:4px;transition:width .5s}
+.placeholder{color:#4a4a5a;text-align:center;padding:60px 20px;font-size:15px}
+.spinner{display:inline-block;width:18px;height:18px;border:2px solid #2a2a3e;border-top-color:#7c5cff;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.progress-bar{height:4px;border-radius:2px;background:#2a2a3e;margin-top:8px;overflow:hidden}
+.progress-fill{height:100%;background:#7c5cff;transition:width .3s}
+.report-section{margin-bottom:16px}
+.report-h{font-size:14px;font-weight:700;color:#7c5cff;margin-bottom:6px}
+.report-body{font-size:13px;line-height:1.8;color:#c0c0c8}
+.tag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;margin:2px}
+.tag-filler{background:rgba(233,69,96,.15);color:#e94560}
+.tag-vague{background:rgba(245,166,35,.15);color:#f5a623}
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">🎬 流畅对话</span>
+  <button class="btn-rec" id="btnRec" onclick="toggleRecord()">🎤 录音</button>
+  <button class="btn-upload" onclick="document.getElementById('fileInput').click()">📁 上传音频</button>
+  <input type="file" id="fileInput" accept="audio/*" style="display:none" onchange="handleUpload(event)">
+  <button class="btn-model" id="btnModel" onclick="cycleModel()">模型: tiny (42MB)</button>
+  <span class="status" id="status">就绪 · 点击录音或上传音频</span>
+</header>
+<div class="main">
+  <div class="pane">
+    <div class="pane-title">实时字幕</div>
+    <div class="caption" id="caption"><div class="placeholder">录音或上传后，转写文本 + 填充词标红 显示在这里</div></div>
+  </div>
+  <div class="pane">
+    <div class="pane-title">表达分析</div>
+    <div id="analysis">
+      <div class="tile"><div class="tile-label">填充词</div><div class="tile-value" id="fillerCount">—</div><div class="tile-sub" id="fillerDetail"></div></div>
+      <div class="tile"><div class="tile-label">模糊词</div><div class="tile-value" id="vagueCount">—</div><div class="tile-sub" id="vagueDetail"></div></div>
+      <div class="tile"><div class="tile-label">总评分</div><div class="tile-value" id="totalScore">—</div>
+        <div class="score-bar"><div class="score-fill" id="scoreFill" style="width:0;background:#e94560"></div></div>
+      </div>
+      <div class="tile"><div class="tile-label">五维</div><div id="subscores" style="font-size:12px;color:#8a8a9a;line-height:1.8"></div></div>
+    </div>
+  </div>
+  <div class="pane">
+    <div class="pane-title">报告</div>
+    <div id="report"><div class="placeholder">结束录音后生成</div></div>
+  </div>
+</div>
+
+<script type="module">
+// 原生 Whisper 后端（不走 CDN、不下载模型、零跨域）—— server.py 处理 POST /api/transcribe
+// 分析逻辑在浏览器本地（Intl.Segmenter 分词 + 移植的 Swift/Rust 评分公式）
+
+// ── 分析逻辑（从 Swift/Rust 移植） ──────────────────────────
+
+const FILLERS = new Set([
+  "然后","就是","那个","这个","对吧","其实","基本上","反正","就是说","然后呢",
+  "你怎么说呢","所以说","那什么","也就是说","等于说","等于是","那个啥","怎么说呢","这么说吧",
+  "so","like","you know","okay","right","basically","actually","i mean","you see","kind of","sort of","or something"
+]);
+const PARTICLES = new Set(["啊","嘛","呢","吧","呃","嗯"]);
+const VAGUE = {
+  "想":["渴望","期待","向往"],"很多":["大量","海量","充裕"],"厉害":["强大","高效","出色"],
+  "普通":["传统","常规","一般"],"实时":["即时","当下","此刻"],"好":["出色","优异","妥当"],
+  "不错":["良好","可圈可点","扎实"],"东西":["物件","产物","内容"],"搞":["构建","完成","处理"],
+  "做":["构建","实现","产出"],"弄":["处理","完成","整理"],"非常":["极其","格外","尤为"],
+  "特别":["格外","尤为","显著"],"感觉":["认为","判断","体察"],"大概":["约莫","大致","接近"],
+  "可能":["或许","想必","大概率"],"一些":["若干","数个","少量"]
+};
+
+function tokenize(text) {
+  const seg = new Intl.Segmenter('zh-CN', { granularity: 'word' });
+  return [...seg.segment(text)].filter(s => s.isWordLike).map(s => s.segment);
+}
+
+function analyzeFillers(text) {
+  const tokens = tokenize(text);
+  const hits = [];
+  for (const tk of tokens) {
+    if (FILLERS.has(tk)) hits.push({ word: tk, type: 'filler' });
+    else if (PARTICLES.has(tk)) hits.push({ word: tk, type: 'particle' });
+  }
+  return { tokens, hits };
+}
+
+function analyzeVague(text) {
+  const tokens = tokenize(text);
+  const matches = [];
+  for (const tk of tokens) {
+    if (VAGUE[tk]) matches.push({ word: tk, suggestions: VAGUE[tk] });
+  }
+  return matches;
+}
+
+function score(stats) {
+  const W = { clarity:.25, precision:.25, structure:.20, engagement:.15, pace:.15 };
+  const clamp01 = x => Math.max(0, Math.min(1, x));
+  const cpm = stats.durationSec > 0 ? stats.charCount / stats.durationSec * 60 : 0;
+  const fpm = stats.durationSec > 0 ? stats.fillerCount / stats.durationSec * 60 : 0;
+  const fillerP = clamp01(fpm / 30);
+  const vagueP = clamp01(stats.vagueCount / Math.max(1, stats.wordCount) / 0.15);
+  const paceP = clamp01(Math.abs(cpm - 250) / 250);
+  const clarity = 1 - vagueP, precision = 1 - fillerP, pace = 1 - paceP;
+  const engagement = clamp01(stats.emotionMean / 9);
+  const structure = 1; // no sentence-length stddev in browser MVP
+  const total = Math.round(100 * (W.clarity*clarity + W.precision*precision + W.structure*structure + W.engagement*engagement + W.pace*pace));
+  return { total, clarity, precision, structure, engagement, pace, cpm, fpm };
+}
+
+function highlightCaption(text, tokens) {
+  let html = '';
+  for (const tk of tokens) {
+    if (FILLERS.has(tk)) html += `<span class="filler">${tk}</span>`;
+    else if (PARTICLES.has(tk)) html += `<span class="particle">${tk}</span>`;
+    else if (VAGUE[tk]) html += `<span class="vague">${tk}</span>`;
+    else html += tk;
+  }
+  return html;
+}
+
+// ── Whisper ─────────────────────────────────────────────────
+
+let transcriber = null;
+let currentModel = 'whisper-small (native)';
+const models = [
+  { id: 'whisper-small (native)', label: 'small (native)' },
+];
+
+window.cycleModel = () => {
+  document.getElementById('status').textContent = '后端固定使用 whisper-small(native Metal)';
+};
+
+async function ensureModel() {
+  // 原生后端不需要加载模型——server.py 管理 ggml-small.bin
+  return;
+}
+
+async function transcribe(audioBuffer) {
+  // Float32 → raw bytes,POST 给本地 server.py(调 native whisper,Metal 加速)
+  const pcm = new Float32Array(audioBuffer);
+  const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  const res = await fetch('/api/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: bytes,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  return data.text.trim();
+}
+
+// ── 音频处理 ────────────────────────────────────────────────
+
+async function decodeAudio(blob) {
+  const arrayBuf = await blob.arrayBuffer();
+  const ctx = new OfflineAudioContext(1, 48000, 48000);
+  const decoded = await ctx.decodeAudioData(arrayBuf);
+  // resample to 16kHz mono
+  const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start();
+  const rendered = await offline.startRendering();
+  return rendered.getChannelData(0);
+}
+
+// ── 录音 ────────────────────────────────────────────────────
+
+let mediaRecorder = null, chunks = [], recording = false;
+
+window.toggleRecord = async () => {
+  if (recording) { stopRecord(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 48000, channelCount: 1 } });
+    chunks = [];
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+    mediaRecorder.onstop = async () => {
+      const blob = new Blob(chunks, { type: 'audio/webm' });
+      stream.getTracks().forEach(t => t.stop());
+      await processAudio(blob);
+    };
+    mediaRecorder.start();
+    recording = true;
+    document.getElementById('btnRec').textContent = '⏹ 停止';
+    document.getElementById('btnRec').classList.add('recording');
+    document.getElementById('status').textContent = '录音中… 再点一次停止';
+  } catch(e) {
+    document.getElementById('status').textContent = `麦克风错误：${e.message}`;
+  }
+};
+
+function stopRecord() {
+  if (mediaRecorder && recording) {
+    mediaRecorder.stop();
+    recording = false;
+    document.getElementById('btnRec').textContent = '🎤 录音';
+    document.getElementById('btnRec').classList.remove('recording');
+    document.getElementById('status').innerHTML = '<span class="spinner"></span> 转写中（可能需 10-30 秒）…';
+  }
+}
+
+// ── 上传 ────────────────────────────────────────────────────
+
+window.handleUpload = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  document.getElementById('status').innerHTML = `<span class="spinner"></span> 处理 ${file.name}…`;
+  await processAudio(file);
+};
+
+// ── 主流程 ──────────────────────────────────────────────────
+
+async function processAudio(blob) {
+  try {
+    const samples = await decodeAudio(blob);
+    const durationSec = samples.length / 16000;
+
+    document.getElementById('status').innerHTML = '<span class="spinner"></span> Whisper 转写中…';
+    const text = await transcribe(samples);
+
+    // 分析
+    const { tokens, hits } = analyzeFillers(text);
+    const vagueMatches = analyzeVague(text);
+    const fillerCount = hits.filter(h => h.type === 'filler').length;
+    const stats = {
+      durationSec, charCount: text.length, wordCount: tokens.length,
+      fillerCount, vagueCount: vagueMatches.length, emotionMean: 0
+    };
+    const s = score(stats);
+
+    // 渲染字幕（标红）
+    document.getElementById('caption').innerHTML = highlightCaption(text, tokens) || '<span class="placeholder">（无转写结果）</span>';
+
+    // 渲染分析
+    document.getElementById('fillerCount').textContent = fillerCount;
+    document.getElementById('fillerDetail').innerHTML = hits.filter(h=>h.type==='filler').map(h=>`<span class="tag tag-filler">${h.word}</span>`).join(' ') || '无';
+    document.getElementById('vagueCount').textContent = vagueMatches.length;
+    document.getElementById('vagueDetail').innerHTML = vagueMatches.map(v=>`<span class="tag tag-vague">${v.word}→${v.suggestions.join('/')}</span>`).join(' ') || '无';
+    document.getElementById('totalScore').textContent = s.total;
+    document.getElementById('scoreFill').style.width = s.total + '%';
+    document.getElementById('scoreFill').style.background = s.total >= 70 ? '#4caf50' : s.total >= 50 ? '#f5a623' : '#e94560';
+    document.getElementById('subscores').innerHTML =
+      `清晰 ${Math.round(s.clarity*100)}% · 精炼 ${Math.round(s.precision*100)}% · 结构 ${Math.round(s.structure*100)}% · 感染 ${Math.round(s.engagement*100)}% · 节奏 ${Math.round(s.pace*100)}%<br>语速 ${Math.round(s.cpm)} 字/分 · 填充词 ${Math.round(s.fpm)}/分`;
+
+    // 渲染报告
+    const fillers = hits.filter(h=>h.type==='filler').map(h=>h.word);
+    const report = `
+      <div class="report-section"><div class="report-h">📋 总评</div><div class="report-body">总评分 ${s.total}/100。${s.precision < 0.5 ? '填充词偏多，是主要扣分项。' : '填充词控制良好。'} ${s.clarity < 0.5 ? '模糊词偏多，建议用更精确的表达。' : ''}</div></div>
+      <div class="report-section"><div class="report-h">🔴 填充词（${fillerCount} 次）</div><div class="report-body">${fillers.length ? fillers.map(f=>`<span class="tag tag-filler">${f}</span>`).join(' ') : '未检测到填充词 🎉'}</div></div>
+      <div class="report-section"><div class="report-h">🟡 模糊词建议</div><div class="report-body">${vagueMatches.length ? vagueMatches.map(v=>`${v.word} → <strong>${v.suggestions.join(' / ')}</strong>`).join('<br>') : '未检测到模糊词 🎉'}</div></div>
+      <div class="report-section"><div class="report-h">📊 数据</div><div class="report-body">时长 ${durationSec.toFixed(0)}s · ${stats.charCount} 字 · ${stats.wordCount} 词<br>语速 ${Math.round(s.cpm)} 字/分（理想 200-300）<br>填充词 ${Math.round(s.fpm)}/分（理想 <5）</div></div>
+      <div class="report-section"><div class="report-h">💡 下次练习重点</div><div class="report-body">${s.precision < 0.5 ? '· 减少填充词：卡顿时停下来不说话，而不是用「然后」填补。<br>' : ''}${s.clarity < 0.5 ? '· 提升用词精确度：每个「好/很多/厉害」尝试给更具体的词。<br>' : ''}· 录一段 1-2 分钟的自我介绍，录完回看这份报告。</div></div>
+    `;
+    document.getElementById('report').innerHTML = report;
+    document.getElementById('status').textContent = `完成 · ${durationSec.toFixed(0)}s 音频 → ${stats.charCount} 字 · 评分 ${s.total}`;
+  } catch(e) {
+    document.getElementById('status').textContent = `错误：${e.message}`;
+    console.error(e);
+  }
+}
+</script>
+</body>
+</html>
