@@ -20,8 +20,10 @@
 //! longest-match; leftmost tie-break. An automaton hit can never split an atom.
 
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
 
+#[cfg(not(target_arch = "wasm32"))]
 use jieba_rs::{Jieba, TokenizeMode};
 
 // ---- Word-level atoms (Swift: `TokenAtom`) ----
@@ -49,11 +51,28 @@ pub trait Tokenizer {
     fn atoms(&self, text: &str) -> Vec<Token>;
 }
 
+/// The production word tokenizer for the CURRENT target.
+///
+/// Native (macOS / Tauri): [`JiebaTokenizer`] (jieba-rs real CJK word segmentation).
+/// wasm32 (the web build): [`CharTokenizer`] — jieba-rs's `include-flate` dependency compiles
+/// zstd C via `cc`, which needs a wasm-capable clang (wasi-sdk) absent from this build machine.
+/// `CharTokenizer` is pure Rust, and the [`AdjacencyMerger`] reassembles multi-char lexicon
+/// entries from char atoms (and also registers each entry as a single literal token), so filler /
+/// vague-word DETECTION is equivalent; only the standalone word-token granularity differs.
+///
+/// Analyzers tokenize the live stream AND each lexicon entry with this SAME tokenizer, so
+/// stream/entry tokenization always agrees (the `AdjacencyMerger` contract).
+#[cfg(not(target_arch = "wasm32"))]
+pub type DefaultTokenizer = JiebaTokenizer;
+/// wasm32 [`DefaultTokenizer`] — see the native docs above.
+#[cfg(target_arch = "wasm32")]
+pub type DefaultTokenizer = CharTokenizer;
+
 /// Convenience free function mirroring Swift's `Tokenizer.atoms(of:)`, using the production
-/// [`JiebaTokenizer`] (the analyzers default to jieba; pass [`CharTokenizer`] explicitly when a
-/// test needs deterministic char-level atoms).
+/// [`DefaultTokenizer`] (jieba native, char-level on wasm). Pass [`CharTokenizer`] explicitly when
+/// a test needs deterministic char-level atoms regardless of target.
 pub fn atoms_of(text: &str) -> Vec<Token> {
-    JiebaTokenizer.atoms(text)
+    DefaultTokenizer::default().atoms(text)
 }
 
 /// Char-level tokenizer (the pure-Rust `NLTokenizer(.word)` substitute):
@@ -112,7 +131,8 @@ impl Tokenizer for CharTokenizer {
     }
 }
 
-/// jieba-rs-backed word tokenizer — the production `NLTokenizer(.word)` substitute.
+/// jieba-rs-backed word tokenizer — the production `NLTokenizer(.word)` substitute. NATIVE ONLY
+/// (see [`DefaultTokenizer`]); on wasm32 the analyzers fall back to [`CharTokenizer`].
 ///
 /// CJK is segmented into real words (然后/这个/东西 as single atoms instead of char-split), and
 /// Latin runs come out as words. Whitespace- and punctuation-only tokens are dropped (matching
@@ -121,8 +141,10 @@ impl Tokenizer for CharTokenizer {
 /// [`CharTokenizer`] — highlighting / silence maps / `MergedAtom` spans line up directly.
 ///
 /// The [`Jieba`] dict load is ~10 ms, so it is memoized in a process-global [`OnceLock`].
+#[cfg(not(target_arch = "wasm32"))]
 pub struct JiebaTokenizer;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl JiebaTokenizer {
     pub const fn new() -> Self {
         Self
@@ -134,12 +156,14 @@ impl JiebaTokenizer {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for JiebaTokenizer {
     fn default() -> Self {
         Self
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Tokenizer for JiebaTokenizer {
     fn atoms(&self, text: &str) -> Vec<Token> {
         let jieba = Self::jieba();
@@ -361,6 +385,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn jieba_tokenizer_segments_cjk_into_words_with_char_offsets() {
         // jieba emits 然后这个 as whole-word atoms (not char-split); punctuation dropped.
         let a = JiebaTokenizer.atoms("然后这个，东西");
@@ -380,6 +405,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn jieba_tokenizer_drops_punctuation_and_whitespace() {
         let a = JiebaTokenizer.atoms("so, basically! 好。");
         for t in &a {

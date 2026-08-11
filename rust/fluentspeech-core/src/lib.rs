@@ -15,8 +15,12 @@
 //!   `vague_word` / `repetition`, plus the P0 sentence splitter (jieba-rs is the word tokenizer)
 //! - `report` — the deep `Report` types, offline report builder, published-weight `recompute_total`,
 //!   `MarkdownExporter`, and the report JSON `SCHEMA` (LLM `generate` is still a TODO stub)
-//! - `llm` — provider config + OpenAI/Anthropic structured-output adapters + async 3-tier caller
-//!   (serde_json bodies; reqwest+rustls transport; tokio runtime)
+//! - `llm` (native only) — provider config + OpenAI/Anthropic structured-output adapters + async
+//!   3-tier caller (serde_json bodies; reqwest+rustls transport; tokio runtime). Gated off wasm:
+//!   the browser does HTTP in JS (fetch), never from WASM.
+//! - `wasm` (feature `wasm`, wasm32 only) — wasm-bindgen wrappers so `web/index.html` calls the
+//!   SAME Rust analysis (`analyze_fillers` / `analyze_vague` / `score_offline`) instead of the
+//!   hand-ported JS rewrite.
 
 // Scoped clippy allows for DELIBERATE Swift-mirror patterns, so the strict CI gate (`-D warnings`)
 // stays honest about everything else:
@@ -27,6 +31,7 @@
 
 pub mod db;
 pub mod fillers;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod llm;
 pub mod local_rules;
 pub mod repetition;
@@ -34,3 +39,5 @@ pub mod report;
 pub mod scoring;
 pub mod tokenizer;
 pub mod vague_word;
+#[cfg(feature = "wasm")]
+pub mod wasm;

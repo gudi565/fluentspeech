@@ -30,3 +30,7 @@ Distribution/icon-master.png
 # macOS
 .DS_Store
 *.swp
+
+# Agent/tooling scratch dirs
+.github/
+.playwright-mcp/

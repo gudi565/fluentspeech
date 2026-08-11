@@ -8,16 +8,35 @@ description = "Rust port of FluentSpeechCore pure logic (Tauri/Windows port thes
 path = "src/lib.rs"
 
 [dependencies]
-# P1 production tokenizer (CJK word segmentation; the NLTokenizer(.word) substitute).
-jieba-rs = "0.7"
 # Real JSON: Value-based body building + Deserialize for LLM response parsing.
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+# Web bindings (src/wasm.rs): pure-Rust proc-macro crate, no cmake. Optional so the default
+# native build stays wasm-free; enable with `--features wasm` and build for
+# `--target wasm32-unknown-unknown` (see src/wasm.rs header for the full build recipe).
+wasm-bindgen = { version = "0.2", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# P1 production tokenizer (CJK word segmentation; the NLTokenizer(.word) substitute).
+# Native-only: jieba-rs pulls include-flate → zstd-sys, which compiles real C via `cc` and so
+# needs a wasm-capable clang (wasi-sdk) that this build machine lacks. The wasm32 build uses the
+# pure-Rust `CharTokenizer` instead (see `DefaultTokenizer` in src/tokenizer.rs).
+jieba-rs = "0.7"
 # Real async HTTP transport for the 3-tier structured-output caller.
 # Pinned to 0.11: its `rustls-tls` feature is backed by `ring` (builds with the
 # system `cc`/clang — no cmake). reqwest 0.12's `rustls-tls` pulls `aws-lc-rs`
 # which requires cmake, absent on this build machine.
+# Native-only: the browser does HTTP in JS (fetch), never from WASM; tokio's rt-multi-thread
+# isn't supported on wasm32 either. The `llm` module (src/llm.rs) is gated to match.
 reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # Real SQLite: `bundled` compiles libsqlite3-sys via cc/clang (no cmake).
+# Native-only: bundled SQLite is C and can't target wasm32 with Apple clang, so the browser
+# (`wasm`) build swaps in a pure-Rust `IndexedDbDatabase` (or OPFS) at the JS boundary instead —
+# the portable `Database` trait / `SCHEMA` / record structs in src/db.rs stay target-agnostic.
 rusqlite = { version = "0.32", features = ["bundled"] }
+
+[features]
+# Browser/WASM bindings. Not in any default set: `cargo build --features wasm --target
+# wasm32-unknown-unknown` (then `wasm-bindgen --target web` for the JS glue).
+wasm = ["dep:wasm-bindgen"]

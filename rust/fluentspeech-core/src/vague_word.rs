@@ -9,7 +9,7 @@
 //! [`crate::tokenizer::CharTokenizer`]) is REASSEMBLED by the trie before being reported. This is
 //! the same atom-never-split / greedy-longest adjacency merge used by the filler matcher.
 
-use crate::tokenizer::{AdjacencyMerger, JiebaTokenizer, Token, Tokenizer};
+use crate::tokenizer::{AdjacencyMerger, DefaultTokenizer, Token, Tokenizer};
 
 // ---- Match output (Swift: `VagueMatch`) ----
 
@@ -54,12 +54,13 @@ pub struct VagueWordEngine {
 }
 
 impl VagueWordEngine {
-    /// Build from a vague→precise map using the production [`crate::tokenizer::JiebaTokenizer`]
-    /// (the analyzers default to jieba; swap in [`crate::tokenizer::CharTokenizer`] via
+    /// Build from a vague→precise map using the production [`crate::tokenizer::DefaultTokenizer`]
+    /// (jieba native / char-level on wasm; swap in [`crate::tokenizer::CharTokenizer`] via
     /// [`VagueWordEngine::with_tokenizer`] when a test needs deterministic char-level atoms).
     /// (Swift: `init(map:)`.)
     pub fn new(map: Vec<(String, Vec<String>)>) -> Self {
-        let merger = AdjacencyMerger::new(&map, &JiebaTokenizer);
+        let tok = DefaultTokenizer::default();
+        let merger = AdjacencyMerger::new(&map, &tok);
         Self { map, merger }
     }
 

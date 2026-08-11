@@ -14,7 +14,14 @@
 //! `Result<_, DbError>` — no `async` runtime needed. The concrete backend is
 //! [`RusqliteDatabase`], backed by `rusqlite` (`bundled` SQLite, compiled via
 //! `cc`/clang — no system SQLite or cmake required).
+//!
+//! Portability note: `rusqlite` (bundled SQLite is C) is compiled ONLY off-wasm
+//! (`cfg(not(target_arch = "wasm32"))`), so the `SCHEMA` / `PRAGMAS` constants, the
+//! record structs, and the [`Database`] trait below are all target-agnostic pure Rust;
+//! only the [`RusqliteDatabase`] concrete impl is native-gated. The browser build
+//! provides its own backend (IndexedDB / OPFS) against the same trait.
 
+#[cfg(not(target_arch = "wasm32"))]
 use rusqlite::{params, Connection};
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -313,7 +320,9 @@ pub trait Database {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// Concrete rusqlite impl — mirrors AppDatabase's SQLite calls.
+// Concrete rusqlite impl — mirrors AppDatabase's SQLite calls. Native-only:
+// `rusqlite` is absent on wasm32, so this whole section is cfg-gated; the
+// `Database` trait above is the portable contract the browser backend implements.
 // ──────────────────────────────────────────────────────────────────────────
 
 /// `rusqlite`-backed [`Database`]. Owns one [`Connection`]; every public method mutates it through
@@ -322,10 +331,12 @@ pub trait Database {
 /// Construct via [`RusqliteDatabase::open_in_memory`] (tests / ephemeral) or
 /// [`RusqliteDatabase::open`] (a file path). Both apply [`PRAGMAS`] then run [`SCHEMA`] on the raw
 /// handle, exactly as `AppDatabase.init` does on iOS/macOS.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct RusqliteDatabase {
     conn: Connection,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl RusqliteDatabase {
     /// Open an in-memory database (SQLite `:memory:`), apply PRAGMAs + schema. Used in tests and
     /// for ephemeral/throwaway sessions.
@@ -353,6 +364,7 @@ impl RusqliteDatabase {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Database for RusqliteDatabase {
     fn create_session(&mut self, s: &SessionSummary) -> Result<(), DbError> {
         self.conn
@@ -598,7 +610,8 @@ impl Database for RusqliteDatabase {
 // Tests
 // ──────────────────────────────────────────────────────────────────────────
 
-#[cfg(test)]
+// The suite drives the concrete `RusqliteDatabase`, so it is native-only like that impl.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

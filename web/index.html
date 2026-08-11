@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>流畅对话 · 表达训练</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#0f0f1a;color:#e0e0e8;display:flex;flex-direction:column;height:100vh;overflow:hidden}
@@ -81,6 +82,10 @@ button{padding:8px 20px;border:none;border-radius:8px;cursor:pointer;font-size:1
 // 分析逻辑在浏览器本地（Intl.Segmenter 分词 + 移植的 Swift/Rust 评分公式）
 
 // ── 分析逻辑（从 Swift/Rust 移植） ──────────────────────────
+// TODO(wasm): 换成 import fluentspeech_core_wasm.wasm — 当前纯 JS 实现已验证可用,但 Rust WASM 复用更优(一份逻辑三端共用)
+//   绑定已就绪: rust/fluentspeech-core/src/wasm.rs (feature = "wasm") 导出
+//   analyze_fillers / analyze_vague / score_offline;
+//   构建: cd rust && cargo build --release --features wasm --target wasm32-unknown-unknown && wasm-bindgen --target web
 
 const FILLERS = new Set([
   "然后","就是","那个","这个","对吧","其实","基本上","反正","就是说","然后呢",
