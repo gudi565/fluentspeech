@@ -136,13 +136,19 @@ function score(stats) {
   return { total, clarity, precision, structure, engagement, pace, cpm, fpm };
 }
 
+// HTML 转义——防止 XSS(whisper 输出的文本可能含 < > 等 HTML 特殊字符)
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
 function highlightCaption(text, tokens) {
   let html = '';
   for (const tk of tokens) {
-    if (FILLERS.has(tk)) html += `<span class="filler">${tk}</span>`;
-    else if (PARTICLES.has(tk)) html += `<span class="particle">${tk}</span>`;
-    else if (VAGUE[tk]) html += `<span class="vague">${tk}</span>`;
-    else html += tk;
+    if (FILLERS.has(tk)) html += `<span class="filler">${esc(tk)}</span>`;
+    else if (PARTICLES.has(tk)) html += `<span class="particle">${esc(tk)}</span>`;
+    else if (VAGUE[tk]) html += `<span class="vague">${esc(tk)}</span>`;
+    else html += esc(tk);
   }
   return html;
 }
@@ -267,21 +273,21 @@ async function processAudio(blob) {
 
     // 渲染分析
     document.getElementById('fillerCount').textContent = fillerCount;
-    document.getElementById('fillerDetail').innerHTML = hits.filter(h=>h.type==='filler').map(h=>`<span class="tag tag-filler">${h.word}</span>`).join(' ') || '无';
+    document.getElementById('fillerDetail').innerHTML = hits.filter(h=>h.type==='filler').map(h=>`<span class="tag tag-filler">${esc(h.word)}</span>`).join(' ') || '无';
     document.getElementById('vagueCount').textContent = vagueMatches.length;
-    document.getElementById('vagueDetail').innerHTML = vagueMatches.map(v=>`<span class="tag tag-vague">${v.word}→${v.suggestions.join('/')}</span>`).join(' ') || '无';
+    document.getElementById('vagueDetail').innerHTML = vagueMatches.map(v=>`<span class="tag tag-vague">${esc(v.word)}→${v.suggestions.map(esc).join('/')}</span>`).join(' ') || '无';
     document.getElementById('totalScore').textContent = s.total;
     document.getElementById('scoreFill').style.width = s.total + '%';
     document.getElementById('scoreFill').style.background = s.total >= 70 ? '#4caf50' : s.total >= 50 ? '#f5a623' : '#e94560';
     document.getElementById('subscores').innerHTML =
       `清晰 ${Math.round(s.clarity*100)}% · 精炼 ${Math.round(s.precision*100)}% · 结构 ${Math.round(s.structure*100)}% · 感染 ${Math.round(s.engagement*100)}% · 节奏 ${Math.round(s.pace*100)}%<br>语速 ${Math.round(s.cpm)} 字/分 · 填充词 ${Math.round(s.fpm)}/分`;
 
-    // 渲染报告
+    // 渲染报告(所有文本转义)
     const fillers = hits.filter(h=>h.type==='filler').map(h=>h.word);
     const report = `
       <div class="report-section"><div class="report-h">📋 总评</div><div class="report-body">总评分 ${s.total}/100。${s.precision < 0.5 ? '填充词偏多，是主要扣分项。' : '填充词控制良好。'} ${s.clarity < 0.5 ? '模糊词偏多，建议用更精确的表达。' : ''}</div></div>
-      <div class="report-section"><div class="report-h">🔴 填充词（${fillerCount} 次）</div><div class="report-body">${fillers.length ? fillers.map(f=>`<span class="tag tag-filler">${f}</span>`).join(' ') : '未检测到填充词 🎉'}</div></div>
-      <div class="report-section"><div class="report-h">🟡 模糊词建议</div><div class="report-body">${vagueMatches.length ? vagueMatches.map(v=>`${v.word} → <strong>${v.suggestions.join(' / ')}</strong>`).join('<br>') : '未检测到模糊词 🎉'}</div></div>
+      <div class="report-section"><div class="report-h">🔴 填充词（${fillerCount} 次）</div><div class="report-body">${fillers.length ? fillers.map(f=>`<span class="tag tag-filler">${esc(f)}</span>`).join(' ') : '未检测到填充词 🎉'}</div></div>
+      <div class="report-section"><div class="report-h">🟡 模糊词建议</div><div class="report-body">${vagueMatches.length ? vagueMatches.map(v=>`${esc(v.word)} → <strong>${v.suggestions.map(esc).join(' / ')}</strong>`).join('<br>') : '未检测到模糊词 🎉'}</div></div>
       <div class="report-section"><div class="report-h">📊 数据</div><div class="report-body">时长 ${durationSec.toFixed(0)}s · ${stats.charCount} 字 · ${stats.wordCount} 词<br>语速 ${Math.round(s.cpm)} 字/分（理想 200-300）<br>填充词 ${Math.round(s.fpm)}/分（理想 <5）</div></div>
       <div class="report-section"><div class="report-h">💡 下次练习重点</div><div class="report-body">${s.precision < 0.5 ? '· 减少填充词：卡顿时停下来不说话，而不是用「然后」填补。<br>' : ''}${s.clarity < 0.5 ? '· 提升用词精确度：每个「好/很多/厉害」尝试给更具体的词。<br>' : ''}· 录一段 1-2 分钟的自我介绍，录完回看这份报告。</div></div>
     `;

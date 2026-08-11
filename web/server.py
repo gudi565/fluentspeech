@@ -13,11 +13,15 @@ import struct
 import subprocess
 import sys
 import tempfile
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WHISPER_BIN = os.path.join(ROOT, "..", "rust", "target", "release", "transcribe")
 MODEL_PATH = os.path.expanduser("~/Library/Application Support/FluentSpeech/models/ggml-small.bin")
+
+# 安全限制：最多接受 60MB 音频（约 20 分钟 16kHz Float32）。
+# 防止恶意/意外超大 body 导致内存耗尽。
+MAX_AUDIO_BYTES = 60 * 1024 * 1024
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -33,6 +37,9 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_transcribe(self):
         try:
             content_length = int(self.headers["Content-Length"])
+            if content_length > MAX_AUDIO_BYTES:
+                self.send_error(413, "Payload Too Large", f"音频过大（>{MAX_AUDIO_BYTES // (1024*1024)}MB）")
+                return
             raw = self.rfile.read(content_length)
 
             # raw = 16kHz mono Float32 PCM bytes → write as WAV
@@ -41,9 +48,13 @@ class Handler(SimpleHTTPRequestHandler):
                 self._json_error("invalid audio data")
                 return
 
-            # Run native whisper (Metal-accelerated)
-            text = self._run_whisper(wav_path)
-            os.unlink(wav_path)
+            try:
+                # Run native whisper (Metal-accelerated)
+                text = self._run_whisper(wav_path)
+            finally:
+                # 无论成败，都删掉临时 WAV（否则泄漏到 /tmp）
+                if os.path.exists(wav_path):
+                    os.unlink(wav_path)
 
             self._json({"text": text})
         except Exception as e:
@@ -131,4 +142,4 @@ if __name__ == "__main__":
     print(f"✔ 流畅对话 web server → http://localhost:{port}")
     print(f"   whisper: {WHISPER_BIN}")
     print(f"   model:   {MODEL_PATH}")
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

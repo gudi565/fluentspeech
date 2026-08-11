@@ -1,0 +1,49 @@
+name: rust
+
+# Locks the Swift→Rust port quality: every change under rust/ runs the ported unit tests.
+# The crate is std-only (zero Apple deps), so it builds clean on Linux.
+# (Swift CI is intentionally NOT here: Package.swift references the gitignored CWhisper
+#  binary XCFramework, so a fresh CI runner can't build the macOS targets without first
+#  fetching/rebuilding whisper.cpp — a future job.)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust-ci.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/**/Cargo.lock', 'rust/**/Cargo.toml') }}
+
+      - name: cargo fmt
+        run: cargo fmt --all --manifest-path rust/Cargo.toml -- --check
+
+      - name: cargo clippy
+        run: cargo clippy --all-targets --manifest-path rust/Cargo.toml -- -D warnings
+
+      - name: cargo test
+        run: cargo test --manifest-path rust/Cargo.toml --verbose

@@ -1,0 +1,27 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]: 🎬 流畅对话
+    - button "🎤 录音" [ref=e4] [cursor=pointer]
+    - button "📁 上传音频" [ref=e5] [cursor=pointer]
+    - 'button "模型: tiny (42MB)" [ref=e6] [cursor=pointer]'
+    - generic [ref=e7]: 就绪 · 点击录音或上传音频
+  - generic [ref=e8]:
+    - generic [ref=e9]:
+      - generic [ref=e10]: 实时字幕
+      - generic [ref=e11]: 录音或上传后，转写文本 + 填充词标红 显示在这里
+    - generic [ref=e13]:
+      - generic [ref=e14]: 表达分析
+      - generic [ref=e15]:
+        - generic [ref=e16]:
+          - generic [ref=e17]: 填充词
+          - generic [ref=e18]: —
+        - generic [ref=e19]:
+          - generic [ref=e20]: 模糊词
+          - generic [ref=e21]: —
+        - generic [ref=e22]:
+          - generic [ref=e23]: 总评分
+          - generic [ref=e24]: —
+        - generic [ref=e26]: 五维
+    - generic [ref=e28]:
+      - generic [ref=e29]: 报告
+      - generic [ref=e30]: 结束录音后生成

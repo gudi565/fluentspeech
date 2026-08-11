@@ -1,0 +1,13 @@
+[   77421ms] [LOG] [model] initiate  @ :0
+[   77422ms] [LOG] [model] initiate  @ :0
+[   77423ms] [LOG] [model] initiate  @ :0
+[   77423ms] [LOG] [model] initiate  @ :0
+[   78575ms] [ERROR] Access to fetch at 'https://hf-mirror.com/Xenova/whisper-tiny/resolve/main/tokenizer.json' from origin 'http://localhost:8080' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. @ http://localhost:8080/:0
+[   78575ms] [ERROR] Failed to load resource: net::ERR_FAILED @ https://hf-mirror.com/Xenova/whisper-tiny/resolve/main/tokenizer.json:0
+[   78576ms] [ERROR] 模型加载失败: Failed to fetch @ :0
+[   78576ms] [ERROR] Access to fetch at 'https://hf-mirror.com/Xenova/whisper-tiny/resolve/main/tokenizer_config.json' from origin 'http://localhost:8080' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. @ http://localhost:8080/:0
+[   78576ms] [ERROR] Failed to load resource: net::ERR_FAILED @ https://hf-mirror.com/Xenova/whisper-tiny/resolve/main/tokenizer_config.json:0
+[   78576ms] [ERROR] Access to fetch at 'https://hf-mirror.com/Xenova/whisper-tiny/resolve/main/preprocessor_config.json' from origin 'http://localhost:8080' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. @ http://localhost:8080/:0
+[   78576ms] [ERROR] Failed to load resource: net::ERR_FAILED @ https://hf-mirror.com/Xenova/whisper-tiny/resolve/main/preprocessor_config.json:0
+[   78576ms] [ERROR] Access to fetch at 'https://hf-mirror.com/Xenova/whisper-tiny/resolve/main/config.json' from origin 'http://localhost:8080' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource. @ http://localhost:8080/:0
+[   78576ms] [ERROR] Failed to load resource: net::ERR_FAILED @ https://hf-mirror.com/Xenova/whisper-tiny/resolve/main/config.json:0
